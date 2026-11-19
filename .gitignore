@@ -1,0 +1,9 @@
+# Scheduled collector outputs
+/artifacts/
+/logs/
+
+# Java build outputs
+**/target/
+**/build/
+**/.gradle/
+

@@ -1,0 +1,215 @@
+[CmdletBinding()]
+param(
+    [ValidateSet('All', 'McDonalds', 'BurgerKing')]
+    [string]$Collector = 'All',
+
+    [ValidateRange(0, 60000)]
+    [int]$McDonaldsDelayMs = 500,
+
+    [string]$ArtifactsDirectory,
+
+    [string]$LogDirectory,
+
+    [string]$JavaExecutable = 'java'
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = $utf8NoBom
+$OutputEncoding = $utf8NoBom
+
+$projectRoot = Split-Path -Parent $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($ArtifactsDirectory)) {
+    $ArtifactsDirectory = Join-Path $projectRoot 'artifacts'
+}
+if ([string]::IsNullOrWhiteSpace($LogDirectory)) {
+    $LogDirectory = Join-Path $projectRoot 'logs'
+}
+$runTime = Get-Date
+$day = $runTime.ToString('yyyy-MM-dd')
+$runId = $runTime.ToString('HHmmss-fff')
+$runOutputDirectory = Join-Path $ArtifactsDirectory (Join-Path $day $runId)
+$latestDirectory = Join-Path $ArtifactsDirectory 'latest'
+$logPath = Join-Path $LogDirectory ("collect-{0}-{1}.log" -f $day, $runId)
+$failures = [System.Collections.Generic.List[string]]::new()
+$exitCode = 0
+
+function Write-RunLog {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Message,
+
+        [ValidateSet('INFO', 'WARN', 'ERROR')]
+        [string]$Level = 'INFO'
+    )
+
+    $line = "{0} [{1}] {2}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'), $Level, $Message
+    Write-Host $line
+    Add-Content -LiteralPath $logPath -Value $line -Encoding UTF8
+}
+
+function Write-CollectorOutput {
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyCollection()]
+        [object[]]$Lines
+    )
+
+    foreach ($line in $Lines) {
+        $text = $line.ToString()
+        Write-Host $text
+        Add-Content -LiteralPath $logPath -Value $text -Encoding UTF8
+    }
+}
+
+function Test-CollectorOutput {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        throw "Output file was not created: $Path"
+    }
+
+    $file = Get-Item -LiteralPath $Path
+    if ($file.Length -eq 0) {
+        throw "Output file is empty: $Path"
+    }
+
+    $firstRows = @(Get-Content -LiteralPath $Path -Encoding UTF8 -TotalCount 2)
+    if ($firstRows.Count -lt 2) {
+        throw "Output file contains no menu rows: $Path"
+    }
+}
+
+function Publish-LatestOutput {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Source,
+
+        [Parameter(Mandatory = $true)]
+        [string]$FileName
+    )
+
+    New-Item -ItemType Directory -Force -Path $latestDirectory | Out-Null
+    Copy-Item -LiteralPath $Source -Destination (Join-Path $latestDirectory $FileName) -Force
+}
+
+try {
+    New-Item -ItemType Directory -Force -Path $runOutputDirectory, $LogDirectory | Out-Null
+    Set-Content -LiteralPath $logPath -Value 'BurgerNews menu collection log' -Encoding UTF8
+
+    Write-RunLog "Collection started. Target: $Collector"
+    Write-RunLog "Output directory: $runOutputDirectory"
+
+    if ($Collector -eq 'All' -or $Collector -eq 'McDonalds') {
+        try {
+            $mcdonaldsTarget = Join-Path $projectRoot 'mcdonalds-menu-collector\target'
+            $mcdonaldsJar = Get-ChildItem -LiteralPath $mcdonaldsTarget -Filter '*-all.jar' -File |
+                Sort-Object LastWriteTime -Descending |
+                Select-Object -First 1
+
+            if ($null -eq $mcdonaldsJar) {
+                throw 'McDonalds executable JAR is missing. Run mvn test package in mcdonalds-menu-collector first.'
+            }
+
+            if ($null -eq (Get-Command $JavaExecutable -ErrorAction SilentlyContinue)) {
+                throw "Java executable was not found: $JavaExecutable"
+            }
+
+            $mcdonaldsOutput = Join-Path $runOutputDirectory 'mcdonalds-menu.csv'
+            Write-RunLog 'Starting McDonalds collector.'
+            $savedErrorActionPreference = $ErrorActionPreference
+            try {
+                # Windows PowerShell converts native stderr lines to error records.
+                # The Java logger writes INFO lines to stderr, so use the process exit
+                # code as the source of truth and collect stderr without terminating.
+                $ErrorActionPreference = 'Continue'
+                $mcdonaldsConsole = @(
+                    & $JavaExecutable '-Dfile.encoding=UTF-8' -jar $mcdonaldsJar.FullName `
+                        "--output=$mcdonaldsOutput" `
+                        "--delay-ms=$McDonaldsDelayMs" 2>&1
+                )
+                $mcdonaldsExitCode = $LASTEXITCODE
+            }
+            finally {
+                $ErrorActionPreference = $savedErrorActionPreference
+            }
+            Write-CollectorOutput -Lines $mcdonaldsConsole
+
+            if ($mcdonaldsExitCode -ne 0) {
+                throw "McDonalds collector exited with code $mcdonaldsExitCode."
+            }
+
+            Test-CollectorOutput -Path $mcdonaldsOutput
+            Publish-LatestOutput -Source $mcdonaldsOutput -FileName 'mcdonalds-menu.csv'
+            Write-RunLog "McDonalds collection completed: $mcdonaldsOutput"
+        }
+        catch {
+            $message = "McDonalds collection failed: $($_.Exception.Message)"
+            $failures.Add($message)
+            Write-RunLog -Level ERROR -Message $message
+        }
+    }
+
+    if ($Collector -eq 'All' -or $Collector -eq 'BurgerKing') {
+        try {
+            $burgerKingRunner = Join-Path $projectRoot `
+                'burgerking-menu-collector\build\install\burgerking-menu-collector\bin\burgerking-menu-collector.bat'
+
+            if (-not (Test-Path -LiteralPath $burgerKingRunner -PathType Leaf)) {
+                throw 'BurgerKing executable is missing. Run .\gradlew.bat test installDist in burgerking-menu-collector first.'
+            }
+
+            $burgerKingOutput = Join-Path $runOutputDirectory 'burgerking-menu.csv'
+            Write-RunLog 'Starting BurgerKing collector.'
+            $savedErrorActionPreference = $ErrorActionPreference
+            try {
+                $ErrorActionPreference = 'Continue'
+                $burgerKingConsole = @(& $burgerKingRunner --output $burgerKingOutput 2>&1)
+                $burgerKingExitCode = $LASTEXITCODE
+            }
+            finally {
+                $ErrorActionPreference = $savedErrorActionPreference
+            }
+            Write-CollectorOutput -Lines $burgerKingConsole
+
+            if ($burgerKingExitCode -ne 0) {
+                throw "BurgerKing collector exited with code $burgerKingExitCode."
+            }
+
+            Test-CollectorOutput -Path $burgerKingOutput
+            Publish-LatestOutput -Source $burgerKingOutput -FileName 'burgerking-menu.csv'
+            Write-RunLog "BurgerKing collection completed: $burgerKingOutput"
+        }
+        catch {
+            $message = "BurgerKing collection failed: $($_.Exception.Message)"
+            $failures.Add($message)
+            Write-RunLog -Level ERROR -Message $message
+        }
+    }
+
+    if ($failures.Count -gt 0) {
+        $exitCode = 1
+        Write-RunLog -Level ERROR -Message "Failed collector count: $($failures.Count)"
+        foreach ($failure in $failures) {
+            Write-RunLog -Level ERROR -Message $failure
+        }
+    }
+    else {
+        Write-RunLog 'All menu collectors completed successfully.'
+    }
+}
+catch {
+    $exitCode = 1
+    $message = "Automation script failed: $($_.Exception.Message)"
+    Write-Error $message -ErrorAction Continue
+    if (Test-Path -LiteralPath $logPath -PathType Leaf) {
+        Add-Content -LiteralPath $logPath -Value $message -Encoding UTF8
+    }
+}
+
+exit $exitCode
+
