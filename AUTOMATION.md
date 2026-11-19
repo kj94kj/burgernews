@@ -4,27 +4,51 @@
 실행 시각별 CSV와 로그를 생성한다. 스크립트에는 실행 시각이 정해져 있지 않다.
 Windows 작업 스케줄러에서 원하는 시각과 반복 주기를 지정한다.
 
+수집이 끝나면 신메뉴 감지도 함께 실행된다. 메뉴 이름을 장기 기록하여 일시 품절 후
+재등장한 메뉴를 제외하고, 처음 본 이름 중 출시일이 최근 45일 이내인 메뉴를 신메뉴로
+판정한다. 출시일 정보가 없는 새 이름은 누락 방지를 위해 신메뉴 후보로 포함한다.
+버거킹처럼 같은 이름의 단품/세트가 여러 행으로 존재하는 경우에는 한 메뉴로 합친다.
+
+텔레그램 알림은 여러 메뉴를 한 메시지로 묶고 하루에 최대 한 번만 보낸다. 이미 그날
+알림을 보낸 뒤 발견된 메뉴는 `state`에 보관했다가 다음 날 메시지에 포함한다. 전송이
+실패해도 후보를 지우지 않고 다음 실행에서 재시도한다.
+
 ## 1. 최초 실행 준비
 
 Java 17 이상이 필요하다.
 
-맥도날드 수집기는 실행 JAR을 만든다. 소스를 변경했을 때도 이 명령으로 다시 빌드한다.
+### 텔레그램 설정
+
+1. 텔레그램의 `@BotFather`에서 봇을 만들고 토큰을 받는다.
+2. 생성한 봇과 채팅을 시작하고 아무 메시지나 한 번 보낸다.
+3. 브라우저에서 `https://api.telegram.org/bot<토큰>/getUpdates`를 열어 최신 메시지의
+   `chat.id` 값을 확인한다. 개인 채팅뿐 아니라 봇을 초대한 그룹의 ID도 사용할 수 있다.
+4. PowerShell에서 다음 두 값을 사용자 환경 변수로 저장한다.
+
+```powershell
+[Environment]::SetEnvironmentVariable('TELEGRAM_BOT_TOKEN', '<봇 토큰>', 'User')
+[Environment]::SetEnvironmentVariable('TELEGRAM_CHAT_ID', '<chat.id>', 'User')
+```
+
+토큰은 저장소의 파일이나 작업 스케줄러 인수에 넣지 않는다. 알림 코드는 현재 프로세스와
+Windows 사용자 환경 변수 양쪽을 확인하므로, 이미 등록된 예약 작업에도 적용된다.
+
+두 수집기는 각각 독립된 Gradle 프로젝트다. Gradle을 별도로 설치하지 않고 각 프로젝트의
+Wrapper로 테스트와 실행 배포본 생성을 함께 수행한다. 소스를 변경했을 때도 해당 명령을
+다시 실행한다.
 
 ```powershell
 cd C:\Users\a394550030\Documents\ChatGPT\버거뉴스\mcdonalds-menu-collector
-mvn test package
+.\gradlew.bat test installDist
 ```
-
-`mvn` 명령을 찾지 못하면 Maven 3.9 이상을 설치해 PATH에 추가해야 한다. 이미 만들어진
-JAR을 정기 실행하는 동안에는 Maven이 필요하지 않으며, 소스를 다시 빌드할 때만 필요하다.
-
-버거킹 수집기는 작업 스케줄러에서 Gradle을 매번 실행하지 않도록 배포본을 한 번 만든다.
-소스를 변경했을 때도 이 명령을 다시 실행한다.
 
 ```powershell
 cd C:\Users\a394550030\Documents\ChatGPT\버거뉴스\burgerking-menu-collector
 .\gradlew.bat test installDist
 ```
+
+작업 스케줄러는 Gradle을 매번 실행하지 않고 각 `build\install` 아래에 생성된 실행
+스크립트를 사용한다.
 
 ## 2. 수동 실행과 확인
 
@@ -46,6 +70,28 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass `
 
 # 맥도날드 페이지 요청 간격 변경
 .\scripts\collect-menus.ps1 -McDonaldsDelayMs 800
+
+# 수집만 실행하고 신메뉴 감지는 생략
+.\scripts\collect-menus.ps1 -DisableNewMenuAlert
+```
+
+신메뉴 감지를 처음 실행할 때는 현재 목록을 기준선으로 저장하며 알림을 보내지 않는다.
+설정 직후 현재 목록에 있는 최근 메뉴도 한 번 받고 싶다면 최초 실행에만 다음 옵션을 쓴다.
+
+```powershell
+.\scripts\collect-menus.ps1 -NotifyExistingRecent
+```
+
+텔레그램을 실제로 보내지 않고 현재 CSV로 판정 결과를 확인할 수도 있다. 이 명령은
+테스트 상태 폴더를 별도로 사용하므로 운영 상태에 영향을 주지 않는다.
+
+```powershell
+.\scripts\new-menu-alert.ps1 `
+  -McDonaldsCsv .\artifacts\latest\mcdonalds-menu.csv `
+  -BurgerKingCsv .\artifacts\latest\burgerking-menu.csv `
+  -StateDirectory .\artifacts\alert-preview `
+  -NotifyExistingRecent `
+  -SkipTelegram
 ```
 
 산출물은 다음 구조로 생성된다.
@@ -56,6 +102,9 @@ artifacts\yyyy-MM-dd\HHmmss-fff\burgerking-menu.csv
 artifacts\latest\mcdonalds-menu.csv
 artifacts\latest\burgerking-menu.csv
 logs\collect-yyyy-MM-dd-HHmmss-fff.log
+state\known-menus.csv
+state\pending-new-menus.csv
+state\notification.json
 ```
 
 시각별 폴더는 실행 이력을 보존한다. `artifacts\latest`에는 검증에 성공한 각 수집기의
@@ -95,6 +144,13 @@ logs\collect-yyyy-MM-dd-HHmmss-fff.log
 
 ## 4. PowerShell로 등록하는 방법
 
+프로젝트에 포함된 등록 스크립트를 사용하면 매일 오전 7시로 등록된다. 다른 시각은
+`-At`에 24시간 형식으로 지정한다.
+
+```powershell
+.\scripts\register-task.ps1 -At '07:00'
+```
+
 다음 예시는 매일 실행하는 작업을 등록한다. `$at`만 원하는 시각으로 바꾸면 된다.
 이 문서의 명령은 예시일 뿐이며 자동으로 실행되지 않는다.
 
@@ -117,7 +173,7 @@ $settings = New-ScheduledTaskSettingsSet `
 
 Register-ScheduledTask `
   -TaskName 'BurgerNews-Menu-Collection' `
-  -Description '맥도날드와 버거킹 메뉴 CSV 정기 수집' `
+  -Description '맥도날드와 버거킹 메뉴 수집 및 신메뉴 텔레그램 알림' `
   -Action $action `
   -Trigger $trigger `
   -Settings $settings
@@ -140,4 +196,14 @@ Start-ScheduledTask -TaskName 'BurgerNews-Menu-Collection'
 작업 스케줄러로 등록한 계정에 Java 실행 권한과 인터넷 연결이 있어야 한다. 컴퓨터가
 꺼져 있으면 해당 시각에 실행할 수 없으며, 다시 켰을 때 실행하려면 `StartWhenAvailable`
 설정이 필요하다.
+
+## 5. 신메뉴 감지 테스트
+
+외부 통신 없이 기준선, 중복 제거, 최근 출시일, 재등장, 하루 1회 제한과 실패 후 재시도를
+검증한다.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass `
+  -File ".\scripts\tests\new-menu-alert.tests.ps1"
+```
 

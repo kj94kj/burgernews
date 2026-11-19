@@ -10,7 +10,14 @@ param(
 
     [string]$LogDirectory,
 
-    [string]$JavaExecutable = 'java'
+    [string]$AlertStateDirectory,
+
+    [ValidateRange(1, 365)]
+    [int]$NewMenuRecentDays = 45,
+
+    [switch]$NotifyExistingRecent,
+
+    [switch]$DisableNewMenuAlert
 )
 
 Set-StrictMode -Version Latest
@@ -26,6 +33,9 @@ if ([string]::IsNullOrWhiteSpace($ArtifactsDirectory)) {
 if ([string]::IsNullOrWhiteSpace($LogDirectory)) {
     $LogDirectory = Join-Path $projectRoot 'logs'
 }
+if ([string]::IsNullOrWhiteSpace($AlertStateDirectory)) {
+    $AlertStateDirectory = Join-Path $projectRoot 'state'
+}
 $runTime = Get-Date
 $day = $runTime.ToString('yyyy-MM-dd')
 $runId = $runTime.ToString('HHmmss-fff')
@@ -33,6 +43,7 @@ $runOutputDirectory = Join-Path $ArtifactsDirectory (Join-Path $day $runId)
 $latestDirectory = Join-Path $ArtifactsDirectory 'latest'
 $logPath = Join-Path $LogDirectory ("collect-{0}-{1}.log" -f $day, $runId)
 $failures = [System.Collections.Generic.List[string]]::new()
+$successfulMenuOutputs = @{}
 $exitCode = 0
 
 function Write-RunLog {
@@ -106,17 +117,11 @@ try {
 
     if ($Collector -eq 'All' -or $Collector -eq 'McDonalds') {
         try {
-            $mcdonaldsTarget = Join-Path $projectRoot 'mcdonalds-menu-collector\target'
-            $mcdonaldsJar = Get-ChildItem -LiteralPath $mcdonaldsTarget -Filter '*-all.jar' -File |
-                Sort-Object LastWriteTime -Descending |
-                Select-Object -First 1
+            $mcdonaldsRunner = Join-Path $projectRoot `
+                'mcdonalds-menu-collector\build\install\mcdonalds-menu-collector\bin\mcdonalds-menu-collector.bat'
 
-            if ($null -eq $mcdonaldsJar) {
-                throw 'McDonalds executable JAR is missing. Run mvn test package in mcdonalds-menu-collector first.'
-            }
-
-            if ($null -eq (Get-Command $JavaExecutable -ErrorAction SilentlyContinue)) {
-                throw "Java executable was not found: $JavaExecutable"
+            if (-not (Test-Path -LiteralPath $mcdonaldsRunner -PathType Leaf)) {
+                throw 'McDonalds executable is missing. Run .\gradlew.bat test installDist in mcdonalds-menu-collector first.'
             }
 
             $mcdonaldsOutput = Join-Path $runOutputDirectory 'mcdonalds-menu.csv'
@@ -128,7 +133,7 @@ try {
                 # code as the source of truth and collect stderr without terminating.
                 $ErrorActionPreference = 'Continue'
                 $mcdonaldsConsole = @(
-                    & $JavaExecutable '-Dfile.encoding=UTF-8' -jar $mcdonaldsJar.FullName `
+                    & $mcdonaldsRunner `
                         "--output=$mcdonaldsOutput" `
                         "--delay-ms=$McDonaldsDelayMs" 2>&1
                 )
@@ -145,6 +150,7 @@ try {
 
             Test-CollectorOutput -Path $mcdonaldsOutput
             Publish-LatestOutput -Source $mcdonaldsOutput -FileName 'mcdonalds-menu.csv'
+            $successfulMenuOutputs.McDonalds = $mcdonaldsOutput
             Write-RunLog "McDonalds collection completed: $mcdonaldsOutput"
         }
         catch {
@@ -182,10 +188,37 @@ try {
 
             Test-CollectorOutput -Path $burgerKingOutput
             Publish-LatestOutput -Source $burgerKingOutput -FileName 'burgerking-menu.csv'
+            $successfulMenuOutputs.BurgerKing = $burgerKingOutput
             Write-RunLog "BurgerKing collection completed: $burgerKingOutput"
         }
         catch {
             $message = "BurgerKing collection failed: $($_.Exception.Message)"
+            $failures.Add($message)
+            Write-RunLog -Level ERROR -Message $message
+        }
+    }
+
+    if (-not $DisableNewMenuAlert -and $successfulMenuOutputs.Count -gt 0) {
+        try {
+            $alertScript = Join-Path $PSScriptRoot 'new-menu-alert.ps1'
+            $alertArguments = @{
+                StateDirectory = $AlertStateDirectory
+                RecentDays = $NewMenuRecentDays
+                NotifyExistingRecent = $NotifyExistingRecent
+            }
+            if ($successfulMenuOutputs.ContainsKey('McDonalds')) {
+                $alertArguments.McDonaldsCsv = $successfulMenuOutputs.McDonalds
+            }
+            if ($successfulMenuOutputs.ContainsKey('BurgerKing')) {
+                $alertArguments.BurgerKingCsv = $successfulMenuOutputs.BurgerKing
+            }
+
+            Write-RunLog 'Checking for newly released menu items.'
+            $alertOutput = @(& $alertScript @alertArguments)
+            Write-CollectorOutput -Lines $alertOutput
+        }
+        catch {
+            $message = "New-menu alert failed: $($_.Exception.Message)"
             $failures.Add($message)
             Write-RunLog -Level ERROR -Message $message
         }

@@ -1,5 +1,6 @@
 target/
-.tools/
+build/
+.gradle/
 data/*.csv
 *.tmp
 page.html

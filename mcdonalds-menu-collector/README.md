@@ -39,12 +39,13 @@ GET https://www.mcdonalds.co.kr/api/v1/kor/product/product/list
 
 ## 실행과 테스트
 
-필요 환경은 JDK 17과 Maven 3.9 이상입니다.
+필요 환경은 JDK 17입니다. 빌드는 프로젝트에 포함된 Gradle Wrapper를 사용하므로
+Gradle을 별도로 설치할 필요가 없습니다.
 
 ```powershell
-mvn test
-mvn package
-java -jar target/mcdonalds-menu-collector-1.0.0-all.jar
+.\gradlew.bat test
+.\gradlew.bat run
+.\gradlew.bat installDist
 ```
 
 기본 출력은 `data/mcdonalds-menu.csv`입니다. Excel에서 한글을 바로 인식할 수 있도록
@@ -52,15 +53,21 @@ UTF-8 BOM을 사용합니다.
 
 ```powershell
 # 출력 경로와 페이지 요청 간격 변경
-java -jar target/mcdonalds-menu-collector-1.0.0-all.jar `
-  --output=data/menu.csv `
-  --delay-ms=800
+.\gradlew.bat run --args="--output=data/menu.csv --delay-ms=800"
 
 # 일반 메뉴 판정 기준 변경
-java -jar target/mcdonalds-menu-collector-1.0.0-all.jar `
-  --regular-cutoff-year=2100
+.\gradlew.bat run --args="--regular-cutoff-year=2100"
 
-java -jar target/mcdonalds-menu-collector-1.0.0-all.jar --help
+.\gradlew.bat run --args="--help"
+```
+
+`installDist`가 만든 Windows 실행 파일을 직접 사용할 수도 있습니다. 이 방식은 정기 수집
+자동화에서 사용합니다.
+
+```powershell
+.\build\install\mcdonalds-menu-collector\bin\mcdonalds-menu-collector.bat `
+  --output=data/menu.csv `
+  --delay-ms=800
 ```
 
 CSV 열은 정확히 다음 세 개입니다.
@@ -101,8 +108,9 @@ NBSP와 연속 공백을 일반 공백 하나로 바꾸고, 정규식 `\\s+세�
 
 ### 5. 테스트 방법
 
-`mvn test`는 이름 정규화, 특수 날짜 파싱, 메뉴 분류, JSON 구조 처리, 페이지 반복/중복 제거,
-CSV escaping을 검사합니다. `mvn package`는 테스트 후 의존성이 포함된 실행 JAR을 만듭니다.
+`.\gradlew.bat test`는 이름 정규화, 특수 날짜 파싱, 메뉴 분류, JSON 구조 처리,
+페이지 반복/중복 제거, CSV escaping을 검사합니다. `.\gradlew.bat installDist`는 실행에 필요한
+라이브러리와 시작 스크립트를 `build\install\mcdonalds-menu-collector`에 만듭니다.
 
 ## 코드 구조
 

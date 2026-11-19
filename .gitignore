@@ -1,6 +1,7 @@
 # Scheduled collector outputs
 /artifacts/
 /logs/
+/state/
 
 # Java build outputs
 **/target/
