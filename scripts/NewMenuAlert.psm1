@@ -63,6 +63,21 @@ function ConvertFrom-MenuDate {
     return $null
 }
 
+function Get-CsvColumnValue {
+    param(
+        [Parameter(Mandatory = $true)][object]$Row,
+        [Parameter(Mandatory = $true)][string[]]$Names
+    )
+
+    foreach ($name in $Names) {
+        $property = $Row.PSObject.Properties[$name]
+        if ($null -ne $property -and -not [string]::IsNullOrWhiteSpace([string]$property.Value)) {
+            return [string]$property.Value
+        }
+    }
+    return ''
+}
+
 function Get-MenuItemsFromCsv {
     param(
         [Parameter(Mandatory = $true)][string]$Path,
@@ -81,10 +96,17 @@ function Get-MenuItemsFromCsv {
             $nameColumn = ConvertFrom-Utf8Literal '66mU64m0IOydtOumhA=='
             $name = [string]$row.$nameColumn
             $releaseDate = ConvertFrom-MenuDate -Value ([string]$row.openTimeStart) -Brand $Brand
+            $endDate = ConvertFrom-MenuDate -Value ([string]$row.openTimeEnd) -Brand $Brand
         }
         else {
             $name = [string]$row.menuNm
             $releaseDate = ConvertFrom-MenuDate -Value ([string]$row.imageDate) -Brand $Brand
+            # imageDate is a release-date estimate, never a sale end date. Only
+            # explicit end-date columns from the collected source are accepted.
+            $endDateValue = Get-CsvColumnValue -Row $row -Names @(
+                'saleEndDate', 'endDate', 'openTimeEnd'
+            )
+            $endDate = ConvertFrom-MenuDate -Value $endDateValue -Brand $Brand
         }
 
         if ([string]::IsNullOrWhiteSpace($name)) {
@@ -99,12 +121,21 @@ function Get-MenuItemsFromCsv {
                 Key         = $key
                 Name        = $name
                 ReleaseDate = $releaseDate
+                EndDate     = $endDate
             }
         }
-        elseif ($null -ne $releaseDate) {
-            $existingDate = $byKey[$key].ReleaseDate
-            if ($null -eq $existingDate -or $releaseDate -gt $existingDate) {
-                $byKey[$key].ReleaseDate = $releaseDate
+        else {
+            if ($null -ne $releaseDate) {
+                $existingDate = $byKey[$key].ReleaseDate
+                if ($null -eq $existingDate -or $releaseDate -gt $existingDate) {
+                    $byKey[$key].ReleaseDate = $releaseDate
+                }
+            }
+            if ($null -ne $endDate) {
+                $existingEndDate = $byKey[$key].EndDate
+                if ($null -eq $existingEndDate -or $endDate -gt $existingEndDate) {
+                    $byKey[$key].EndDate = $endDate
+                }
             }
         }
     }
@@ -137,6 +168,30 @@ function Write-CsvState {
     }
     else {
         $Rows | Export-Csv -LiteralPath $temporaryPath -NoTypeInformation -Encoding UTF8
+    }
+    Copy-Item -LiteralPath $temporaryPath -Destination $Path -Force
+    Remove-Item -LiteralPath $temporaryPath -Force
+}
+
+function Write-EndingSoonCsv {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [AllowEmptyCollection()][object[]]$Rows
+    )
+
+    $parent = Split-Path -Parent $Path
+    if (-not [string]::IsNullOrWhiteSpace($parent)) {
+        New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    }
+
+    $temporaryPath = '{0}.{1}.tmp' -f $Path, ([guid]::NewGuid().ToString('N'))
+    if ($null -eq $Rows -or $Rows.Count -eq 0) {
+        Set-Content -LiteralPath $temporaryPath `
+            -Value 'Brand,Name,EndDate,DaysRemaining' -Encoding UTF8
+    }
+    else {
+        $Rows | Select-Object Brand, Name, EndDate, DaysRemaining |
+            Export-Csv -LiteralPath $temporaryPath -NoTypeInformation -Encoding UTF8
     }
     Copy-Item -LiteralPath $temporaryPath -Destination $Path -Force
     Remove-Item -LiteralPath $temporaryPath -Force
@@ -214,6 +269,41 @@ function Format-NewMenuMessage {
     return ($lines -join "`n")
 }
 
+function Format-EndingMenuMessage {
+    param(
+        [Parameter(Mandatory = $true)][object[]]$Items,
+        [Parameter(Mandatory = $true)][datetime]$Now
+    )
+
+    $labels = @{
+        McDonalds = ConvertFrom-Utf8Literal '66el64+E64Kg65Oc'
+        BurgerKing = ConvertFrom-Utf8Literal '67KE6rGw7YK5'
+    }
+    $lines = [Collections.Generic.List[string]]::new()
+    $lines.Add(('⏰ 판매 종료 하루 전 알림 ({0})' -f $Now.ToString('yyyy-MM-dd')))
+    $lines.Add(('총 {0}개 메뉴가 내일 판매 종료 예정입니다.' -f $Items.Count))
+
+    foreach ($brand in @('McDonalds', 'BurgerKing')) {
+        $brandItems = @($Items | Where-Object { $_.Brand -eq $brand } |
+            Sort-Object EndDate, Name)
+        if ($brandItems.Count -eq 0) {
+            continue
+        }
+        $lines.Add('')
+        $lines.Add(('[{0}]' -f $labels[$brand]))
+        foreach ($item in $brandItems) {
+            $candidateLine = '• {0} (판매 종료 {1})' -f `
+                $item.Name, ([datetime]$item.EndDate).ToString('yyyy-MM-dd')
+            if ((($lines -join "`n").Length + $candidateLine.Length + 1) -gt 3800) {
+                $lines.Add('• 그 외 메뉴가 더 있습니다. 종료 임박 CSV를 확인하세요.')
+                return ($lines -join "`n")
+            }
+            $lines.Add($candidateLine)
+        }
+    }
+    return ($lines -join "`n")
+}
+
 function Send-TelegramMessage {
     param(
         [Parameter(Mandatory = $true)][string]$BotToken,
@@ -253,7 +343,9 @@ function Invoke-NewMenuAlert {
         [Parameter(Mandatory = $true)][string]$StateDirectory,
         [ValidateRange(1, 365)][int]$RecentDays = 45,
         [ValidateRange(0, 30)][int]$FutureToleranceDays = 7,
+        [ValidateRange(1, 30)][int]$EndingSoonDays = 5,
         [datetime]$Now = (Get-Date),
+        [string]$EndingSoonCsv,
         [string]$TelegramBotToken = $env:TELEGRAM_BOT_TOKEN,
         [string]$TelegramChatId = $env:TELEGRAM_CHAT_ID,
         [string]$TelegramApiBaseUrl = 'https://api.telegram.org',
@@ -292,8 +384,13 @@ function Invoke-NewMenuAlert {
         $knownPath = Join-Path $StateDirectory 'known-menus.csv'
         $pendingPath = Join-Path $StateDirectory 'pending-new-menus.csv'
         $metadataPath = Join-Path $StateDirectory 'notification.json'
+        $endingAlertedPath = Join-Path $StateDirectory 'ending-alerted.csv'
+        if ([string]::IsNullOrWhiteSpace($EndingSoonCsv)) {
+            $EndingSoonCsv = Join-Path $StateDirectory 'ending-soon-menus.csv'
+        }
         $knownRows = @(Import-CsvState -Path $knownPath)
         $pendingRows = @(Import-CsvState -Path $pendingPath)
+        $endingAlertedRows = @(Import-CsvState -Path $endingAlertedPath)
         $metadata = Read-AlertMetadata -Path $metadataPath
 
         $knownById = @{}
@@ -306,6 +403,7 @@ function Invoke-NewMenuAlert {
         }
 
         $sources = [Collections.Generic.List[object]]::new()
+        $currentItems = [Collections.Generic.List[object]]::new()
         if (-not [string]::IsNullOrWhiteSpace($McDonaldsCsv)) {
             $sources.Add([pscustomobject]@{ Brand = 'McDonalds'; Path = $McDonaldsCsv })
         }
@@ -318,6 +416,7 @@ function Invoke-NewMenuAlert {
             $brandWasKnown = @($knownRows | Where-Object { $_.Brand -eq $source.Brand }).Count -gt 0
             $items = @(Get-MenuItemsFromCsv -Path $source.Path -Brand $source.Brand)
             foreach ($item in $items) {
+                $currentItems.Add($item)
                 $id = '{0}|{1}' -f $item.Brand, $item.Key
                 $releaseText = if ($null -eq $item.ReleaseDate) { '' } else { $item.ReleaseDate.ToString('o') }
                 if ($knownById.ContainsKey($id)) {
@@ -363,49 +462,123 @@ function Invoke-NewMenuAlert {
         Write-CsvState -Path $knownPath -Rows $knownOutput
         Write-CsvState -Path $pendingPath -Rows $pendingOutput
 
+        $endingSoon = @($currentItems |
+            Where-Object {
+                if ($null -eq $_.EndDate) {
+                    return $false
+                }
+                $daysRemaining = [int]($_.EndDate.Date - $Now.Date).TotalDays
+                return $daysRemaining -ge 0 -and $daysRemaining -le $EndingSoonDays
+            } |
+            ForEach-Object {
+                [pscustomobject]@{
+                    Brand = $_.Brand
+                    Key = $_.Key
+                    Name = $_.Name
+                    EndDate = $_.EndDate.ToString('o')
+                    DaysRemaining = [int]($_.EndDate.Date - $Now.Date).TotalDays
+                }
+            } |
+            Sort-Object DaysRemaining, Brand, Name)
+        Write-EndingSoonCsv -Path $EndingSoonCsv -Rows $endingSoon
+
+        $endingAlertedById = @{}
+        foreach ($row in $endingAlertedRows) {
+            $endingAlertedById['{0}|{1}|{2}' -f $row.Brand, $row.Key, $row.EndDate] = $row
+        }
+        $endingDue = @($endingSoon | Where-Object {
+                if ($_.DaysRemaining -ne 1) {
+                    return $false
+                }
+                $endingId = '{0}|{1}|{2}' -f $_.Brand, $_.Key, $_.EndDate
+                return -not $endingAlertedById.ContainsKey($endingId)
+            })
+
         $today = $Now.ToString('yyyy-MM-dd')
-        if ($pendingOutput.Count -eq 0) {
-            return [pscustomobject]@{
-                Status = 'NoNewMenus'
-                NewCandidateCount = $newCandidateCount
-                PendingCount = 0
-                Sent = $false
-                Message = ''
-            }
-        }
-        if ([string]$metadata.lastNotificationDate -eq $today) {
-            return [pscustomobject]@{
-                Status = 'DeferredUntilNextDay'
-                NewCandidateCount = $newCandidateCount
-                PendingCount = $pendingOutput.Count
-                Sent = $false
-                Message = ''
+        $canSendNewMenus = $pendingOutput.Count -gt 0 -and
+            [string]$metadata.lastNotificationDate -ne $today
+        $newMenuMessage = if ($canSendNewMenus) {
+            Format-NewMenuMessage -Items $pendingOutput -Now $Now
+        } else { '' }
+        $endingMessage = if ($endingDue.Count -gt 0) {
+            Format-EndingMenuMessage -Items $endingDue -Now $Now
+        } else { '' }
+
+        if ($canSendNewMenus -or $endingDue.Count -gt 0) {
+            if (-not $SkipTelegram) {
+                if ([string]::IsNullOrWhiteSpace($TelegramBotToken)) {
+                    throw 'TELEGRAM_BOT_TOKEN is not configured. Pending alerts were kept for retry.'
+                }
+                if ([string]::IsNullOrWhiteSpace($TelegramChatId)) {
+                    throw 'TELEGRAM_CHAT_ID is not configured. Pending alerts were kept for retry.'
+                }
             }
         }
 
-        $message = Format-NewMenuMessage -Items $pendingOutput -Now $Now
-        if (-not $SkipTelegram) {
-            if ([string]::IsNullOrWhiteSpace($TelegramBotToken)) {
-                throw 'TELEGRAM_BOT_TOKEN is not configured. Pending menus were kept for retry.'
+        if ($canSendNewMenus) {
+            if (-not $SkipTelegram) {
+                Send-TelegramMessage `
+                    -BotToken $TelegramBotToken `
+                    -ChatId $TelegramChatId `
+                    -Message $newMenuMessage `
+                    -ApiBaseUrl $TelegramApiBaseUrl
             }
-            if ([string]::IsNullOrWhiteSpace($TelegramChatId)) {
-                throw 'TELEGRAM_CHAT_ID is not configured. Pending menus were kept for retry.'
-            }
-            Send-TelegramMessage `
-                -BotToken $TelegramBotToken `
-                -ChatId $TelegramChatId `
-                -Message $message `
-                -ApiBaseUrl $TelegramApiBaseUrl
+            Write-CsvState -Path $pendingPath -Rows @()
+            Write-AlertMetadata -Path $metadataPath -LastNotificationDate $today
         }
 
-        Write-CsvState -Path $pendingPath -Rows @()
-        Write-AlertMetadata -Path $metadataPath -LastNotificationDate $today
+        if ($endingDue.Count -gt 0) {
+            if (-not $SkipTelegram) {
+                Send-TelegramMessage `
+                    -BotToken $TelegramBotToken `
+                    -ChatId $TelegramChatId `
+                    -Message $endingMessage `
+                    -ApiBaseUrl $TelegramApiBaseUrl
+            }
+            foreach ($item in $endingDue) {
+                $endingId = '{0}|{1}|{2}' -f $item.Brand, $item.Key, $item.EndDate
+                $endingAlertedById[$endingId] = [pscustomobject]@{
+                    Brand = $item.Brand
+                    Key = $item.Key
+                    Name = $item.Name
+                    EndDate = $item.EndDate
+                    NotifiedAt = $Now.ToString('o')
+                }
+            }
+            Write-CsvState -Path $endingAlertedPath `
+                -Rows @($endingAlertedById.Values | Sort-Object Brand, Key, EndDate)
+        }
+
+        $messages = @(@($newMenuMessage, $endingMessage) | Where-Object {
+                -not [string]::IsNullOrWhiteSpace($_)
+            })
+        $sentAnything = $canSendNewMenus -or $endingDue.Count -gt 0
+        if ($sentAnything) {
+            return [pscustomobject]@{
+                Status = if ($SkipTelegram) { 'Simulated' } else { 'Sent' }
+                NewCandidateCount = $newCandidateCount
+                PendingCount = if ($canSendNewMenus) { 0 } else { $pendingOutput.Count }
+                EndingSoonCount = $endingSoon.Count
+                EndingAlertCount = $endingDue.Count
+                Sent = $true
+                Message = ($messages -join "`n`n")
+                EndingSoonCsv = $EndingSoonCsv
+            }
+        }
+
         return [pscustomobject]@{
-            Status = if ($SkipTelegram) { 'Simulated' } else { 'Sent' }
+            Status = if ($pendingOutput.Count -gt 0) {
+                'DeferredUntilNextDay'
+            } else {
+                'NoNewMenus'
+            }
             NewCandidateCount = $newCandidateCount
-            PendingCount = 0
-            Sent = $true
-            Message = $message
+            PendingCount = $pendingOutput.Count
+            EndingSoonCount = $endingSoon.Count
+            EndingAlertCount = 0
+            Sent = $false
+            Message = ''
+            EndingSoonCsv = $EndingSoonCsv
         }
     }
     finally {

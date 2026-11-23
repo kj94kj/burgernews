@@ -13,6 +13,13 @@ Windows 작업 스케줄러에서 원하는 시각과 반복 주기를 지정한
 알림을 보낸 뒤 발견된 메뉴는 `state`에 보관했다가 다음 날 메시지에 포함한다. 전송이
 실패해도 후보를 지우지 않고 다음 실행에서 재시도한다.
 
+맥도날드 `openTimeEnd`를 기준으로 판매 종료일까지 5일 이하로 남은 메뉴는
+`ending-soon-menus.csv`에 정리한다. 종료 하루 전(D-1)에는 별도의 텔레그램 알림을
+보내며, 메뉴 이름과 종료일 조합별 발송 이력을 저장해 같은 알림을 중복 발송하지 않는다.
+버거킹의 현재 `imageDate`는 출시일 추정값이므로 종료일로 사용하지 않는다. 버거킹은
+수집 결과에 `saleEndDate`, `endDate`, `openTimeEnd` 같은 명시적 종료일이 있을 때만
+종료 임박 목록과 알림에 포함한다.
+
 ## 1. 최초 실행 준비
 
 Java 17 이상이 필요하다.
@@ -71,7 +78,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass `
 # 맥도날드 페이지 요청 간격 변경
 .\scripts\collect-menus.ps1 -McDonaldsDelayMs 800
 
-# 수집만 실행하고 신메뉴 감지는 생략
+# 수집만 실행하고 신메뉴/판매 종료 감지와 알림은 생략
 .\scripts\collect-menus.ps1 -DisableNewMenuAlert
 ```
 
@@ -99,12 +106,15 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass `
 ```text
 artifacts\yyyy-MM-dd\HHmmss-fff\mcdonalds-menu.csv
 artifacts\yyyy-MM-dd\HHmmss-fff\burgerking-menu.csv
+artifacts\yyyy-MM-dd\HHmmss-fff\ending-soon-menus.csv
 artifacts\latest\mcdonalds-menu.csv
 artifacts\latest\burgerking-menu.csv
+artifacts\latest\ending-soon-menus.csv
 logs\collect-yyyy-MM-dd-HHmmss-fff.log
 state\known-menus.csv
 state\pending-new-menus.csv
 state\notification.json
+state\ending-alerted.csv
 ```
 
 시각별 폴더는 실행 이력을 보존한다. `artifacts\latest`에는 검증에 성공한 각 수집기의
@@ -173,7 +183,7 @@ $settings = New-ScheduledTaskSettingsSet `
 
 Register-ScheduledTask `
   -TaskName 'BurgerNews-Menu-Collection' `
-  -Description '맥도날드와 버거킹 메뉴 수집 및 신메뉴 텔레그램 알림' `
+  -Description '맥도날드와 버거킹 메뉴 수집 및 신메뉴/판매종료 텔레그램 알림' `
   -Action $action `
   -Trigger $trigger `
   -Settings $settings
@@ -197,10 +207,10 @@ Start-ScheduledTask -TaskName 'BurgerNews-Menu-Collection'
 꺼져 있으면 해당 시각에 실행할 수 없으며, 다시 켰을 때 실행하려면 `StartWhenAvailable`
 설정이 필요하다.
 
-## 5. 신메뉴 감지 테스트
+## 5. 메뉴 알림 테스트
 
-외부 통신 없이 기준선, 중복 제거, 최근 출시일, 재등장, 하루 1회 제한과 실패 후 재시도를
-검증한다.
+외부 통신 없이 기준선, 중복 제거, 최근 출시일, 재등장, 하루 1회 제한, 실패 후 재시도,
+판매 종료 5일 목록, D-1 알림과 중복 방지를 검증한다.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass `

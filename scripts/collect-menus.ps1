@@ -199,12 +199,15 @@ try {
     }
 
     if (-not $DisableNewMenuAlert -and $successfulMenuOutputs.Count -gt 0) {
+        $endingSoonOutput = Join-Path $runOutputDirectory 'ending-soon-menus.csv'
         try {
             $alertScript = Join-Path $PSScriptRoot 'new-menu-alert.ps1'
             $alertArguments = @{
                 StateDirectory = $AlertStateDirectory
                 RecentDays = $NewMenuRecentDays
                 NotifyExistingRecent = $NotifyExistingRecent
+                EndingSoonDays = 5
+                EndingSoonCsv = $endingSoonOutput
             }
             if ($successfulMenuOutputs.ContainsKey('McDonalds')) {
                 $alertArguments.McDonaldsCsv = $successfulMenuOutputs.McDonalds
@@ -213,14 +216,28 @@ try {
                 $alertArguments.BurgerKingCsv = $successfulMenuOutputs.BurgerKing
             }
 
-            Write-RunLog 'Checking for newly released menu items.'
+            Write-RunLog 'Checking for new and soon-ending menu items.'
             $alertOutput = @(& $alertScript @alertArguments)
             Write-CollectorOutput -Lines $alertOutput
+            Publish-LatestOutput `
+                -Source $alertArguments.EndingSoonCsv `
+                -FileName 'ending-soon-menus.csv'
         }
         catch {
-            $message = "New-menu alert failed: $($_.Exception.Message)"
+            $message = "Menu alert failed: $($_.Exception.Message)"
             $failures.Add($message)
             Write-RunLog -Level ERROR -Message $message
+            if (Test-Path -LiteralPath $endingSoonOutput -PathType Leaf) {
+                try {
+                    Publish-LatestOutput `
+                        -Source $endingSoonOutput `
+                        -FileName 'ending-soon-menus.csv'
+                }
+                catch {
+                    Write-RunLog -Level WARN -Message `
+                        "Could not publish the ending-soon CSV: $($_.Exception.Message)"
+                }
+            }
         }
     }
 

@@ -5,6 +5,8 @@ param(
     [string]$StateDirectory,
     [ValidateRange(1, 365)][int]$RecentDays = 45,
     [ValidateRange(0, 30)][int]$FutureToleranceDays = 7,
+    [ValidateRange(1, 30)][int]$EndingSoonDays = 5,
+    [string]$EndingSoonCsv,
     [datetime]$Now = (Get-Date),
     [string]$TelegramBotToken = $env:TELEGRAM_BOT_TOKEN,
     [string]$TelegramChatId = $env:TELEGRAM_CHAT_ID,
@@ -25,11 +27,15 @@ $arguments = @{
     StateDirectory = $StateDirectory
     RecentDays = $RecentDays
     FutureToleranceDays = $FutureToleranceDays
+    EndingSoonDays = $EndingSoonDays
     Now = $Now
     TelegramBotToken = $TelegramBotToken
     TelegramChatId = $TelegramChatId
     NotifyExistingRecent = $NotifyExistingRecent
     SkipTelegram = $SkipTelegram
+}
+if (-not [string]::IsNullOrWhiteSpace($EndingSoonCsv)) {
+    $arguments.EndingSoonCsv = $EndingSoonCsv
 }
 if (-not [string]::IsNullOrWhiteSpace($McDonaldsCsv)) {
     $arguments.McDonaldsCsv = $McDonaldsCsv
@@ -39,8 +45,9 @@ if (-not [string]::IsNullOrWhiteSpace($BurgerKingCsv)) {
 }
 
 $result = Invoke-NewMenuAlert @arguments
-Write-Output ("New-menu alert status: {0}; new candidates: {1}; pending: {2}" -f `
-    $result.Status, $result.NewCandidateCount, $result.PendingCount)
+Write-Output ("Menu alert status: {0}; new candidates: {1}; pending: {2}; ending soon: {3}; ending alerts: {4}" -f `
+    $result.Status, $result.NewCandidateCount, $result.PendingCount, `
+    $result.EndingSoonCount, $result.EndingAlertCount)
 if (-not [string]::IsNullOrWhiteSpace($result.Message)) {
     Write-Output $result.Message
 }
