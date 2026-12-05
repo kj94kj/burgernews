@@ -1,4 +1,4 @@
-Set-StrictMode -Version Latest
+﻿Set-StrictMode -Version Latest
 
 function ConvertFrom-Utf8Literal {
     param([Parameter(Mandatory = $true)][string]$Base64)
@@ -82,7 +82,7 @@ function Get-MenuItemsFromCsv {
     param(
         [Parameter(Mandatory = $true)][string]$Path,
         [Parameter(Mandatory = $true)]
-        [ValidateSet('McDonalds', 'BurgerKing')][string]$Brand
+        [ValidateSet('McDonalds', 'BurgerKing', 'Lotteria')][string]$Brand
     )
 
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
@@ -98,7 +98,7 @@ function Get-MenuItemsFromCsv {
             $releaseDate = ConvertFrom-MenuDate -Value ([string]$row.openTimeStart) -Brand $Brand
             $endDate = ConvertFrom-MenuDate -Value ([string]$row.openTimeEnd) -Brand $Brand
         }
-        else {
+        elseif ($Brand -eq 'BurgerKing') {
             $name = [string]$row.menuNm
             $releaseDate = ConvertFrom-MenuDate -Value ([string]$row.imageDate) -Brand $Brand
             # imageDate is a release-date estimate, never a sale end date. Only
@@ -108,13 +108,25 @@ function Get-MenuItemsFromCsv {
             )
             $endDate = ConvertFrom-MenuDate -Value $endDateValue -Brand $Brand
         }
+        else {
+            $name = [string]$row.menuNm
+            $menuCode = Get-CsvColumnValue -Row $row -Names @('menuCd')
+            $tag = Get-CsvColumnValue -Row $row -Names @('newTag')
+            if ([string]::IsNullOrWhiteSpace($menuCode) -or
+                [string]::IsNullOrWhiteSpace($name) -or
+                $tag -cnotin @('Y', 'N')) {
+                throw "Lotteria CSV contains an invalid menu ID, name, or newTag: $Path"
+            }
+            $releaseDate = $null
+            $endDate = $null
+        }
 
         if ([string]::IsNullOrWhiteSpace($name)) {
             continue
         }
 
         $name = [regex]::Replace($name.Trim(), '\s+', ' ')
-        $key = ConvertTo-MenuKey -Name $name
+        $key = if ($Brand -eq 'Lotteria') { $menuCode.Trim() } else { ConvertTo-MenuKey -Name $name }
         if (-not $byKey.ContainsKey($key)) {
             $byKey[$key] = [pscustomobject]@{
                 Brand       = $Brand
@@ -122,9 +134,13 @@ function Get-MenuItemsFromCsv {
                 Name        = $name
                 ReleaseDate = $releaseDate
                 EndDate     = $endDate
+                NewTag      = $Brand -eq 'Lotteria' -and $tag -ceq 'Y'
             }
         }
         else {
+            if ($Brand -eq 'Lotteria' -and $tag -ceq 'Y') {
+                $byKey[$key].NewTag = $true
+            }
             if ($null -ne $releaseDate) {
                 $existingDate = $byKey[$key].ReleaseDate
                 if ($null -eq $existingDate -or $releaseDate -gt $existingDate) {
@@ -234,6 +250,7 @@ function Format-NewMenuMessage {
     $labels = @{
         McDonalds = ConvertFrom-Utf8Literal '66el64+E64Kg65Oc'
         BurgerKing = ConvertFrom-Utf8Literal '67KE6rGw7YK5'
+        Lotteria = '롯데리아'
     }
     $lines = [Collections.Generic.List[string]]::new()
     $title = ConvertFrom-Utf8Literal '8J+NlCDrsoTqsbDribTsiqQg7Iug66mU64m0IOyVjOumvCAoezB9KQ=='
@@ -244,7 +261,7 @@ function Format-NewMenuMessage {
     $lines.Add(($title -f $Now.ToString('yyyy-MM-dd')))
     $lines.Add(($countLine -f $Items.Count))
 
-    foreach ($brand in @('McDonalds', 'BurgerKing')) {
+    foreach ($brand in @('McDonalds', 'BurgerKing', 'Lotteria')) {
         $brandItems = @($Items | Where-Object { $_.Brand -eq $brand } | Sort-Object Name)
         if ($brandItems.Count -eq 0) {
             continue
@@ -278,12 +295,13 @@ function Format-EndingMenuMessage {
     $labels = @{
         McDonalds = ConvertFrom-Utf8Literal '66el64+E64Kg65Oc'
         BurgerKing = ConvertFrom-Utf8Literal '67KE6rGw7YK5'
+        Lotteria = '롯데리아'
     }
     $lines = [Collections.Generic.List[string]]::new()
     $lines.Add(('⏰ 판매 종료 하루 전 알림 ({0})' -f $Now.ToString('yyyy-MM-dd')))
     $lines.Add(('총 {0}개 메뉴가 내일 판매 종료 예정입니다.' -f $Items.Count))
 
-    foreach ($brand in @('McDonalds', 'BurgerKing')) {
+    foreach ($brand in @('McDonalds', 'BurgerKing', 'Lotteria')) {
         $brandItems = @($Items | Where-Object { $_.Brand -eq $brand } |
             Sort-Object EndDate, Name)
         if ($brandItems.Count -eq 0) {
@@ -340,6 +358,7 @@ function Invoke-NewMenuAlert {
     param(
         [string]$McDonaldsCsv,
         [string]$BurgerKingCsv,
+        [string]$LotteriaCsv,
         [Parameter(Mandatory = $true)][string]$StateDirectory,
         [ValidateRange(1, 365)][int]$RecentDays = 45,
         [ValidateRange(0, 30)][int]$FutureToleranceDays = 7,
@@ -355,7 +374,8 @@ function Invoke-NewMenuAlert {
     )
 
     if ([string]::IsNullOrWhiteSpace($McDonaldsCsv) -and
-        [string]::IsNullOrWhiteSpace($BurgerKingCsv)) {
+        [string]::IsNullOrWhiteSpace($BurgerKingCsv) -and
+        [string]::IsNullOrWhiteSpace($LotteriaCsv)) {
         throw 'At least one menu CSV path is required.'
     }
 
@@ -389,6 +409,11 @@ function Invoke-NewMenuAlert {
             $EndingSoonCsv = Join-Path $StateDirectory 'ending-soon-menus.csv'
         }
         $knownRows = @(Import-CsvState -Path $knownPath)
+        foreach ($row in $knownRows) {
+            if ($null -eq $row.PSObject.Properties['EverNewTag']) {
+                $row | Add-Member -NotePropertyName EverNewTag -NotePropertyValue ''
+            }
+        }
         $pendingRows = @(Import-CsvState -Path $pendingPath)
         $endingAlertedRows = @(Import-CsvState -Path $endingAlertedPath)
         $metadata = Read-AlertMetadata -Path $metadataPath
@@ -410,6 +435,9 @@ function Invoke-NewMenuAlert {
         if (-not [string]::IsNullOrWhiteSpace($BurgerKingCsv)) {
             $sources.Add([pscustomobject]@{ Brand = 'BurgerKing'; Path = $BurgerKingCsv })
         }
+        if (-not [string]::IsNullOrWhiteSpace($LotteriaCsv)) {
+            $sources.Add([pscustomobject]@{ Brand = 'Lotteria'; Path = $LotteriaCsv })
+        }
 
         $newCandidateCount = 0
         foreach ($source in $sources) {
@@ -419,32 +447,42 @@ function Invoke-NewMenuAlert {
                 $currentItems.Add($item)
                 $id = '{0}|{1}' -f $item.Brand, $item.Key
                 $releaseText = if ($null -eq $item.ReleaseDate) { '' } else { $item.ReleaseDate.ToString('o') }
-                if ($knownById.ContainsKey($id)) {
-                    $known = $knownById[$id]
-                    $known.Name = $item.Name
-                    $known.LastSeen = $Now.ToString('o')
-                    if (-not [string]::IsNullOrWhiteSpace($releaseText)) {
-                        $known.ReleaseDate = $releaseText
-                    }
-                    continue
-                }
-
-                $known = [pscustomobject]@{
-                    Brand       = $item.Brand
-                    Key         = $item.Key
-                    Name        = $item.Name
-                    FirstSeen   = $Now.ToString('o')
-                    LastSeen    = $Now.ToString('o')
-                    ReleaseDate = $releaseText
-                }
-                $knownById[$id] = $known
-
+                $wasKnown = $knownById.ContainsKey($id)
+                $hadNewTag = $wasKnown -and $knownById[$id].EverNewTag -eq 'Y'
                 $shouldEvaluate = $brandWasKnown -or $NotifyExistingRecent
                 $isRecent = $null -eq $item.ReleaseDate -or (
                     $item.ReleaseDate.Date -ge $Now.Date.AddDays(-$RecentDays) -and
                     $item.ReleaseDate.Date -le $Now.Date.AddDays($FutureToleranceDays)
                 )
-                if ($shouldEvaluate -and $isRecent -and -not $pendingById.ContainsKey($id)) {
+                $isCandidate = if ($item.Brand -eq 'Lotteria') {
+                    $item.NewTag -and -not $hadNewTag
+                } else {
+                    -not $wasKnown -and $isRecent
+                }
+                if ($knownById.ContainsKey($id)) {
+                    $known = $knownById[$id]
+                    $known.Name = $item.Name
+                    $known.LastSeen = $Now.ToString('o')
+                    if ($item.Brand -eq 'Lotteria' -and $item.NewTag) {
+                        $known.EverNewTag = 'Y'
+                    }
+                    if (-not [string]::IsNullOrWhiteSpace($releaseText)) {
+                        $known.ReleaseDate = $releaseText
+                    }
+                }
+                else {
+                    $known = [pscustomobject]@{
+                        Brand       = $item.Brand
+                        Key         = $item.Key
+                        Name        = $item.Name
+                        FirstSeen   = $Now.ToString('o')
+                        LastSeen    = $Now.ToString('o')
+                        ReleaseDate = $releaseText
+                        EverNewTag  = if ($item.Brand -eq 'Lotteria' -and $item.NewTag) { 'Y' } else { '' }
+                    }
+                    $knownById[$id] = $known
+                }
+                if ($shouldEvaluate -and $isCandidate -and -not $pendingById.ContainsKey($id)) {
                     $pendingById[$id] = [pscustomobject]@{
                         Brand       = $item.Brand
                         Key         = $item.Key

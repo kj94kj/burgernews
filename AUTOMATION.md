@@ -1,13 +1,16 @@
 # 메뉴 수집 자동화
 
-`scripts\collect-menus.ps1`은 맥도날드와 버거킹 메뉴 수집기를 순서대로 실행하고,
+`scripts\collect-menus.ps1`은 맥도날드, 버거킹, 롯데리아 메뉴 수집기를 순서대로 실행하고,
 실행 시각별 CSV와 로그를 생성한다. 스크립트에는 실행 시각이 정해져 있지 않다.
 Windows 작업 스케줄러에서 원하는 시각과 반복 주기를 지정한다.
 
-수집이 끝나면 신메뉴 감지도 함께 실행된다. 메뉴 이름을 장기 기록하여 일시 품절 후
+수집이 끝나면 신메뉴 감지도 함께 실행된다. 맥도날드와 버거킹은 메뉴 이름을 장기 기록하여 일시 품절 후
 재등장한 메뉴를 제외하고, 처음 본 이름 중 출시일이 최근 45일 이내인 메뉴를 신메뉴로
 판정한다. 출시일 정보가 없는 새 이름은 누락 방지를 위해 신메뉴 후보로 포함한다.
 버거킹처럼 같은 이름의 단품/세트가 여러 행으로 존재하는 경우에는 한 메뉴로 합친다.
+롯데리아는 상품 ID를 기록하고 `newTag=Y`인 메뉴만 신메뉴 후보로 삼는다. 기존 상품에
+`NEW` 배지가 처음 붙어도 후보에 넣는다. `BEST` 등 다른 배지와 이미지 경로 날짜는
+신메뉴 판정에 사용하지 않는다.
 
 텔레그램 알림은 여러 메뉴를 한 메시지로 묶고 하루에 최대 한 번만 보낸다. 이미 그날
 알림을 보낸 뒤 발견된 메뉴는 `state`에 보관했다가 다음 날 메시지에 포함한다. 전송이
@@ -19,6 +22,7 @@ Windows 작업 스케줄러에서 원하는 시각과 반복 주기를 지정한
 버거킹의 현재 `imageDate`는 출시일 추정값이므로 종료일로 사용하지 않는다. 버거킹은
 수집 결과에 `saleEndDate`, `endDate`, `openTimeEnd` 같은 명시적 종료일이 있을 때만
 종료 임박 목록과 알림에 포함한다.
+롯데리아는 현재 수집 결과에 종료일이 없으므로 종료 임박 목록에 포함하지 않는다.
 
 ## 1. 최초 실행 준비
 
@@ -40,7 +44,7 @@ Java 17 이상이 필요하다.
 토큰은 저장소의 파일이나 작업 스케줄러 인수에 넣지 않는다. 알림 코드는 현재 프로세스와
 Windows 사용자 환경 변수 양쪽을 확인하므로, 이미 등록된 예약 작업에도 적용된다.
 
-두 수집기는 각각 독립된 Gradle 프로젝트다. Gradle을 별도로 설치하지 않고 각 프로젝트의
+세 수집기는 각각 독립된 Gradle 프로젝트다. Gradle을 별도로 설치하지 않고 각 프로젝트의
 Wrapper로 테스트와 실행 배포본 생성을 함께 수행한다. 소스를 변경했을 때도 해당 명령을
 다시 실행한다.
 
@@ -51,6 +55,11 @@ cd C:\Users\a394550030\Documents\ChatGPT\버거뉴스\mcdonalds-menu-collector
 
 ```powershell
 cd C:\Users\a394550030\Documents\ChatGPT\버거뉴스\burgerking-menu-collector
+.\gradlew.bat test installDist
+```
+
+```powershell
+cd C:\Users\a394550030\Documents\ChatGPT\버거뉴스\lotteria-menu-collector
 .\gradlew.bat test installDist
 ```
 
@@ -75,6 +84,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass `
 # 버거킹만 실행
 .\scripts\collect-menus.ps1 -Collector BurgerKing
 
+# 롯데리아만 실행
+.\scripts\collect-menus.ps1 -Collector Lotteria
+
 # 맥도날드 페이지 요청 간격 변경
 .\scripts\collect-menus.ps1 -McDonaldsDelayMs 800
 
@@ -83,7 +95,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass `
 ```
 
 신메뉴 감지를 처음 실행할 때는 현재 목록을 기준선으로 저장하며 알림을 보내지 않는다.
-설정 직후 현재 목록에 있는 최근 메뉴도 한 번 받고 싶다면 최초 실행에만 다음 옵션을 쓴다.
+설정 직후 현재 목록에 있는 최근 메뉴(롯데리아는 현재 `NEW` 배지 메뉴)도 한 번 받고
+싶다면 최초 실행에만 다음 옵션을 쓴다.
 
 ```powershell
 .\scripts\collect-menus.ps1 -NotifyExistingRecent
@@ -96,6 +109,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass `
 .\scripts\new-menu-alert.ps1 `
   -McDonaldsCsv .\artifacts\latest\mcdonalds-menu.csv `
   -BurgerKingCsv .\artifacts\latest\burgerking-menu.csv `
+  -LotteriaCsv .\artifacts\latest\lotteria-menu.csv `
   -StateDirectory .\artifacts\alert-preview `
   -NotifyExistingRecent `
   -SkipTelegram
@@ -106,9 +120,11 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass `
 ```text
 artifacts\yyyy-MM-dd\HHmmss-fff\mcdonalds-menu.csv
 artifacts\yyyy-MM-dd\HHmmss-fff\burgerking-menu.csv
+artifacts\yyyy-MM-dd\HHmmss-fff\lotteria-menu.csv
 artifacts\yyyy-MM-dd\HHmmss-fff\ending-soon-menus.csv
 artifacts\latest\mcdonalds-menu.csv
 artifacts\latest\burgerking-menu.csv
+artifacts\latest\lotteria-menu.csv
 artifacts\latest\ending-soon-menus.csv
 logs\collect-yyyy-MM-dd-HHmmss-fff.log
 state\known-menus.csv
@@ -183,7 +199,7 @@ $settings = New-ScheduledTaskSettingsSet `
 
 Register-ScheduledTask `
   -TaskName 'BurgerNews-Menu-Collection' `
-  -Description '맥도날드와 버거킹 메뉴 수집 및 신메뉴/판매종료 텔레그램 알림' `
+  -Description '맥도날드, 버거킹, 롯데리아 메뉴 수집 및 신메뉴/판매종료 텔레그램 알림' `
   -Action $action `
   -Trigger $trigger `
   -Settings $settings

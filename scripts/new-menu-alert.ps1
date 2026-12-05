@@ -2,6 +2,7 @@
 param(
     [string]$McDonaldsCsv,
     [string]$BurgerKingCsv,
+    [string]$LotteriaCsv,
     [string]$StateDirectory,
     [ValidateRange(1, 365)][int]$RecentDays = 45,
     [ValidateRange(0, 30)][int]$FutureToleranceDays = 7,
@@ -42,6 +43,9 @@ if (-not [string]::IsNullOrWhiteSpace($McDonaldsCsv)) {
 }
 if (-not [string]::IsNullOrWhiteSpace($BurgerKingCsv)) {
     $arguments.BurgerKingCsv = $BurgerKingCsv
+}
+if (-not [string]::IsNullOrWhiteSpace($LotteriaCsv)) {
+    $arguments.LotteriaCsv = $LotteriaCsv
 }
 
 $result = Invoke-NewMenuAlert @arguments

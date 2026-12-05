@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('All', 'McDonalds', 'BurgerKing')]
+    [ValidateSet('All', 'McDonalds', 'BurgerKing', 'Lotteria')]
     [string]$Collector = 'All',
 
     [ValidateRange(0, 60000)]
@@ -198,6 +198,44 @@ try {
         }
     }
 
+    if ($Collector -eq 'All' -or $Collector -eq 'Lotteria') {
+        try {
+            $lotteriaRunner = Join-Path $projectRoot `
+                'lotteria-menu-collector\build\install\lotteria-menu-collector\bin\lotteria-menu-collector.bat'
+
+            if (-not (Test-Path -LiteralPath $lotteriaRunner -PathType Leaf)) {
+                throw 'Lotteria executable is missing. Run .\gradlew.bat test installDist in lotteria-menu-collector first.'
+            }
+
+            $lotteriaOutput = Join-Path $runOutputDirectory 'lotteria-menu.csv'
+            Write-RunLog 'Starting Lotteria collector.'
+            $savedErrorActionPreference = $ErrorActionPreference
+            try {
+                $ErrorActionPreference = 'Continue'
+                $lotteriaConsole = @(& $lotteriaRunner --output $lotteriaOutput 2>&1)
+                $lotteriaExitCode = $LASTEXITCODE
+            }
+            finally {
+                $ErrorActionPreference = $savedErrorActionPreference
+            }
+            Write-CollectorOutput -Lines $lotteriaConsole
+
+            if ($lotteriaExitCode -ne 0) {
+                throw "Lotteria collector exited with code $lotteriaExitCode."
+            }
+
+            Test-CollectorOutput -Path $lotteriaOutput
+            Publish-LatestOutput -Source $lotteriaOutput -FileName 'lotteria-menu.csv'
+            $successfulMenuOutputs.Lotteria = $lotteriaOutput
+            Write-RunLog "Lotteria collection completed: $lotteriaOutput"
+        }
+        catch {
+            $message = "Lotteria collection failed: $($_.Exception.Message)"
+            $failures.Add($message)
+            Write-RunLog -Level ERROR -Message $message
+        }
+    }
+
     if (-not $DisableNewMenuAlert -and $successfulMenuOutputs.Count -gt 0) {
         $endingSoonOutput = Join-Path $runOutputDirectory 'ending-soon-menus.csv'
         try {
@@ -214,6 +252,9 @@ try {
             }
             if ($successfulMenuOutputs.ContainsKey('BurgerKing')) {
                 $alertArguments.BurgerKingCsv = $successfulMenuOutputs.BurgerKing
+            }
+            if ($successfulMenuOutputs.ContainsKey('Lotteria')) {
+                $alertArguments.LotteriaCsv = $successfulMenuOutputs.Lotteria
             }
 
             Write-RunLog 'Checking for new and soon-ending menu items.'

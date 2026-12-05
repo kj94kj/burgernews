@@ -1,4 +1,4 @@
-Set-StrictMode -Version Latest
+﻿Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $scriptsDirectory = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
@@ -57,6 +57,22 @@ function New-McDonaldsMenuRow {
     return [pscustomobject]$row
 }
 
+function Write-LotteriaCsv {
+    param([string]$Path, [object[]]$Rows)
+    $Rows | Export-Csv -LiteralPath $Path -NoTypeInformation -Encoding UTF8
+}
+
+function New-LotteriaMenuRow {
+    param([string]$Code, [string]$Name, [string]$NewTag)
+    return [pscustomobject]@{
+        menuCd = $Code
+        menuNm = $Name
+        price = '7,900원'
+        menuImgPath = "https://example.test/2026/12/06/$Code.png"
+        newTag = $NewTag
+    }
+}
+
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('burger-news-alert-tests-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $testRoot | Out-Null
 
@@ -112,6 +128,20 @@ try {
         -Now $now.AddDays(2) `
         -SkipTelegram
     Assert-Equal 'NoNewMenus' $result.Status 'A previously known old item must not alert when it returns.'
+
+    $legacyKnownPath = Join-Path $state 'known-menus.csv'
+    @(Import-Csv -LiteralPath $legacyKnownPath -Encoding UTF8) |
+        Select-Object Brand, Key, Name, FirstSeen, LastSeen, ReleaseDate |
+        Export-Csv -LiteralPath $legacyKnownPath -NoTypeInformation -Encoding UTF8
+    $result = Invoke-NewMenuAlert `
+        -BurgerKingCsv $csv `
+        -StateDirectory $state `
+        -Now $now.AddDays(3) `
+        -SkipTelegram
+    Assert-Equal 'NoNewMenus' $result.Status 'Existing state without EverNewTag must remain usable.'
+    $migratedRows = @(Import-Csv -LiteralPath $legacyKnownPath -Encoding UTF8)
+    Assert-Equal $true ($null -ne $migratedRows[0].PSObject.Properties['EverNewTag']) `
+        'Existing state must gain the new tracking column.'
 
     $retryState = Join-Path $testRoot 'retry-state'
     Write-BurgerKingCsv -Path $csv -Rows @((New-MenuRow '10' 'Retry Baseline' '2026-11-01'))
@@ -217,6 +247,72 @@ try {
         -SkipTelegram
     Assert-Equal 1 $result.EndingAlertCount 'A D-5 menu must alert when it reaches D-1.'
     Assert-Contains $result.Message 'D-5 Burger' 'The later D-1 alert must include the menu.'
+
+    $lotteriaCsv = Join-Path $testRoot 'lotteria.csv'
+    $lotteriaState = Join-Path $testRoot 'lotteria-state'
+    $lotteriaNow = [datetime]'2026-12-06T08:00:00'
+    Write-LotteriaCsv -Path $lotteriaCsv -Rows @(
+        (New-LotteriaMenuRow 'REP_1' 'Existing NEW Burger' 'Y'),
+        (New-LotteriaMenuRow 'REP_2' 'Existing BEST Burger' 'N')
+    )
+    $result = Invoke-NewMenuAlert `
+        -LotteriaCsv $lotteriaCsv `
+        -StateDirectory $lotteriaState `
+        -Now $lotteriaNow `
+        -SkipTelegram
+    Assert-Equal 'NoNewMenus' $result.Status 'First Lotteria run must establish a quiet baseline.'
+    Assert-Equal 0 $result.NewCandidateCount 'Existing NEW badges must not alert on the first run.'
+    Assert-Equal 0 $result.EndingSoonCount 'Lotteria image dates are not end dates.'
+
+    Write-LotteriaCsv -Path $lotteriaCsv -Rows @(
+        (New-LotteriaMenuRow 'REP_1' 'Existing NEW Burger' 'Y'),
+        (New-LotteriaMenuRow 'REP_2' 'Existing BEST Burger' 'N'),
+        (New-LotteriaMenuRow 'REP_3' 'New BEST Burger' 'N'),
+        (New-LotteriaMenuRow 'REP_4' 'New NEW Burger' 'Y'),
+        (New-LotteriaMenuRow 'REP_4' 'New NEW Burger' 'Y')
+    )
+    $result = Invoke-NewMenuAlert `
+        -LotteriaCsv $lotteriaCsv `
+        -StateDirectory $lotteriaState `
+        -Now $lotteriaNow `
+        -SkipTelegram
+    Assert-Equal 'Simulated' $result.Status 'A new Lotteria NEW badge must trigger an alert.'
+    Assert-Equal 1 $result.NewCandidateCount 'Duplicate IDs must yield one candidate.'
+    Assert-Contains $result.Message 'New NEW Burger' 'NEW item must appear in the alert.'
+    Assert-Contains $result.Message '[롯데리아]' 'Lotteria section must appear in the alert.'
+    Assert-NotContains $result.Message 'New BEST Burger' 'BEST alone must not trigger an alert.'
+
+    Write-LotteriaCsv -Path $lotteriaCsv -Rows @(
+        (New-LotteriaMenuRow 'REP_1' 'Existing NEW Burger' 'Y'),
+        (New-LotteriaMenuRow 'REP_2' 'Existing BEST Burger' 'Y'),
+        (New-LotteriaMenuRow 'REP_3' 'New BEST Burger' 'N'),
+        (New-LotteriaMenuRow 'REP_4' 'New NEW Burger' 'Y')
+    )
+    $result = Invoke-NewMenuAlert `
+        -LotteriaCsv $lotteriaCsv `
+        -StateDirectory $lotteriaState `
+        -Now $lotteriaNow.AddDays(1) `
+        -SkipTelegram
+    Assert-Equal 1 $result.NewCandidateCount 'First NEW badge on a known ID must trigger an alert.'
+    Assert-Contains $result.Message 'Existing BEST Burger' 'Changed NEW badge must appear.'
+    Assert-NotContains $result.Message 'New NEW Burger' 'Previously alerted ID must not repeat.'
+
+    $result = Invoke-NewMenuAlert `
+        -LotteriaCsv $lotteriaCsv `
+        -StateDirectory $lotteriaState `
+        -Now $lotteriaNow.AddDays(2) `
+        -SkipTelegram
+    Assert-Equal 'NoNewMenus' $result.Status 'Already seen NEW badges must not alert again.'
+
+    $lotteriaBaselineState = Join-Path $testRoot 'lotteria-baseline-state'
+    $result = Invoke-NewMenuAlert `
+        -LotteriaCsv $lotteriaCsv `
+        -StateDirectory $lotteriaBaselineState `
+        -Now $lotteriaNow `
+        -NotifyExistingRecent `
+        -SkipTelegram
+    Assert-Equal 3 $result.NewCandidateCount 'Initial opt-in must include only existing NEW badges.'
+    Assert-NotContains $result.Message 'New BEST Burger' 'Initial opt-in must exclude BEST.'
 
     Write-Output 'All new-menu alert tests passed.'
 }

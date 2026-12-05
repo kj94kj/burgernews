@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
   [ValidatePattern('^([01]\d|2[0-3]):[0-5]\d$')]
   [string]$At = '07:00'
@@ -21,7 +21,7 @@ $settings = New-ScheduledTaskSettingsSet `
 
 Register-ScheduledTask `
   -TaskName 'BurgerNews-Menu-Collection' `
-  -Description '맥도날드와 버거킹 메뉴 수집 및 신메뉴/판매종료 텔레그램 알림' `
+  -Description '맥도날드, 버거킹, 롯데리아 메뉴 수집 및 신메뉴/판매종료 텔레그램 알림' `
   -Action $action `
   -Trigger $trigger `
   -Settings $settings `
