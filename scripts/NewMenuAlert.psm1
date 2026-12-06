@@ -1,4 +1,7 @@
-﻿Set-StrictMode -Version Latest
+Set-StrictMode -Version Latest
+
+Import-Module (Join-Path $PSScriptRoot 'MenuComparison.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'NaverBlogPrice.psm1') -Force
 
 function ConvertFrom-Utf8Literal {
     param([Parameter(Mandatory = $true)][string]$Base64)
@@ -127,6 +130,11 @@ function Get-MenuItemsFromCsv {
 
         $name = [regex]::Replace($name.Trim(), '\s+', ' ')
         $key = if ($Brand -eq 'Lotteria') { $menuCode.Trim() } else { ConvertTo-MenuKey -Name $name }
+        $price = ConvertTo-PositiveNumber -Value (Get-CsvColumnValue -Row $row -Names @('price')) -Unit price
+        $weight = ConvertTo-PositiveNumber -Value (Get-CsvColumnValue -Row $row -Names @('weightG')) -Unit weight
+        $priceChannel = if ($Brand -eq 'Lotteria') { 'lotteeatz-brand-page' } else {
+            Get-CsvColumnValue -Row $row -Names @('priceChannel')
+        }
         if (-not $byKey.ContainsKey($key)) {
             $byKey[$key] = [pscustomobject]@{
                 Brand       = $Brand
@@ -135,6 +143,9 @@ function Get-MenuItemsFromCsv {
                 ReleaseDate = $releaseDate
                 EndDate     = $endDate
                 NewTag      = $Brand -eq 'Lotteria' -and $tag -ceq 'Y'
+                Price       = $price
+                Weight      = $weight
+                PriceChannel = $priceChannel
             }
         }
         else {
@@ -152,6 +163,13 @@ function Get-MenuItemsFromCsv {
                 if ($null -eq $existingEndDate -or $endDate -gt $existingEndDate) {
                     $byKey[$key].EndDate = $endDate
                 }
+            }
+            if ($null -eq $byKey[$key].Price -and $null -ne $price) {
+                $byKey[$key].Price = $price
+                $byKey[$key].PriceChannel = $priceChannel
+            }
+            if ($null -eq $byKey[$key].Weight -and $null -ne $weight) {
+                $byKey[$key].Weight = $weight
             }
         }
     }
@@ -241,10 +259,51 @@ function Write-AlertMetadata {
     Remove-Item -LiteralPath $temporaryPath -Force
 }
 
+function Get-ComparisonFlags {
+    param([string[]]$Lines)
+    $joined = $Lines -join "`n"
+    return [pscustomobject]@{
+        Price = $joined -match '(?m)^가격 '
+        Unit = $joined -match '(?m)^100g당 '
+        Weight = $joined -match '(?m)^중량 .*대표 메뉴'
+        PriceDifference = $joined -match '(?m)^가격 .*대표 메뉴'
+        UnitDifference = $joined -match '(?m)^100g당 .*대표 메뉴'
+    }
+}
+
+function Get-RepresentativeItem {
+    param([object[]]$Items, [string]$Brand)
+    $name = @{ McDonalds='빅맥'; BurgerKing='와퍼'; Lotteria='리아 불고기' }[$Brand]
+    $found = @($Items | Where-Object { $_.Brand -eq $Brand -and $_.Name -eq $name } |
+        Select-Object -First 1)
+    if ($found.Count -eq 0) { return $null }
+    return $found[0]
+}
+
+function Format-ComparisonUpdateMessage {
+    param([object[]]$Items, [datetime]$Now, [hashtable]$Details)
+    $lines = [Collections.Generic.List[string]]::new()
+    $lines.Add(('📊 신메뉴 비교 정보 업데이트 ({0})' -f $Now.ToString('yyyy-MM-dd')))
+    foreach ($item in $Items) {
+        $key = '{0}|{1}' -f $item.Brand, $item.Key
+        $line = '• [{0}] {1}' -f $item.Brand, $item.Name
+        if ((($lines -join "`n").Length + $line.Length + 1) -gt 3700) { break }
+        $lines.Add($line)
+        foreach ($detail in $Details[$key]) {
+            $detailLine = '  {0}' -f $detail
+            if ((($lines -join "`n").Length + $detailLine.Length + 1) -le 3800) {
+                $lines.Add($detailLine)
+            }
+        }
+    }
+    return $lines -join "`n"
+}
+
 function Format-NewMenuMessage {
     param(
         [Parameter(Mandatory = $true)][object[]]$Items,
-        [Parameter(Mandatory = $true)][datetime]$Now
+        [Parameter(Mandatory = $true)][datetime]$Now,
+        [hashtable]$ComparisonDetails = @{}
     )
 
     $labels = @{
@@ -281,6 +340,15 @@ function Format-NewMenuMessage {
                 return ($lines -join "`n")
             }
             $lines.Add($candidateLine)
+            $comparisonKey = '{0}|{1}' -f $item.Brand, $item.Key
+            if ($ComparisonDetails.ContainsKey($comparisonKey)) {
+                foreach ($detail in $ComparisonDetails[$comparisonKey]) {
+                    $detailLine = '  {0}' -f $detail
+                    if ((($lines -join "`n").Length + $detailLine.Length + 1) -le 3800) {
+                        $lines.Add($detailLine)
+                    }
+                }
+            }
         }
     }
     return ($lines -join "`n")
@@ -370,7 +438,10 @@ function Invoke-NewMenuAlert {
         [string]$TelegramApiBaseUrl = 'https://api.telegram.org',
         [switch]$NotifyExistingRecent,
         [switch]$SkipTelegram,
-        [switch]$DoNotReadUserEnvironment
+        [switch]$DoNotReadUserEnvironment,
+        [hashtable]$NutritionHtmlByBrand = @{},
+        [hashtable]$NutritionJsonByBrand = @{},
+        [switch]$SkipExternalNutrition
     )
 
     if ([string]::IsNullOrWhiteSpace($McDonaldsCsv) -and
@@ -405,6 +476,7 @@ function Invoke-NewMenuAlert {
         $pendingPath = Join-Path $StateDirectory 'pending-new-menus.csv'
         $metadataPath = Join-Path $StateDirectory 'notification.json'
         $endingAlertedPath = Join-Path $StateDirectory 'ending-alerted.csv'
+        $comparisonPendingPath = Join-Path $StateDirectory 'pending-comparisons.csv'
         if ([string]::IsNullOrWhiteSpace($EndingSoonCsv)) {
             $EndingSoonCsv = Join-Path $StateDirectory 'ending-soon-menus.csv'
         }
@@ -416,6 +488,16 @@ function Invoke-NewMenuAlert {
         }
         $pendingRows = @(Import-CsvState -Path $pendingPath)
         $endingAlertedRows = @(Import-CsvState -Path $endingAlertedPath)
+        $comparisonPendingRows = @(Import-CsvState -Path $comparisonPendingPath)
+        foreach ($row in $comparisonPendingRows) {
+            foreach ($column in @('WeightShown','WeightCompared','PriceDifferenceCompared','UnitDifferenceCompared',
+                'NewPrice','NewPriceChannel','NewPriceSource','RepPrice','RepPriceChannel',
+                'RepPriceSource','NewWeight','RepWeight','LastWeightAttemptDate')) {
+                if ($null -eq $row.PSObject.Properties[$column]) {
+                    $row | Add-Member -NotePropertyName $column -NotePropertyValue ''
+                }
+            }
+        }
         $metadata = Read-AlertMetadata -Path $metadataPath
 
         $knownById = @{}
@@ -535,9 +617,25 @@ function Invoke-NewMenuAlert {
         $today = $Now.ToString('yyyy-MM-dd')
         $canSendNewMenus = $pendingOutput.Count -gt 0 -and
             [string]$metadata.lastNotificationDate -ne $today
+        $comparisonDetails = @{}
         $newMenuMessage = if ($canSendNewMenus) {
-            Format-NewMenuMessage -Items $pendingOutput -Now $Now
+            try {
+                $comparisonDetails = Get-ComparisonDetails `
+                    -PendingItems $pendingOutput `
+                    -CurrentItems @($currentItems) `
+                    -Kind Weight `
+                    -NutritionHtmlByBrand $NutritionHtmlByBrand `
+                    -NutritionJsonByBrand $NutritionJsonByBrand `
+                    -SkipExternalNutrition:$SkipExternalNutrition
+            } catch {
+                Write-Warning "Menu comparison unavailable: $($_.Exception.Message)"
+            }
+            Format-NewMenuMessage -Items $pendingOutput -Now $Now -ComparisonDetails $comparisonDetails
         } else { '' }
+        $comparisonById = @{}
+        foreach ($row in $comparisonPendingRows) {
+            $comparisonById['{0}|{1}' -f $row.Brand, $row.Key] = $row
+        }
         $endingMessage = if ($endingDue.Count -gt 0) {
             Format-EndingMenuMessage -Items $endingDue -Now $Now
         } else { '' }
@@ -563,6 +661,29 @@ function Invoke-NewMenuAlert {
             }
             Write-CsvState -Path $pendingPath -Rows @()
             Write-AlertMetadata -Path $metadataPath -LastNotificationDate $today
+            foreach ($item in $pendingOutput) {
+                $key = '{0}|{1}' -f $item.Brand, $item.Key
+                $candidate = @($currentItems | Where-Object {
+                    $_.Brand -eq $item.Brand -and $_.Key -eq $item.Key
+                } | Select-Object -First 1)[0]
+                $representative = Get-RepresentativeItem -Items @($currentItems) -Brand $item.Brand
+                $weightFlags = Get-ComparisonFlags -Lines $comparisonDetails[$key]
+                $comparisonById[$key] = [pscustomobject]@{
+                    Brand = $item.Brand; Key = $item.Key; Name = $item.Name
+                    ReleaseDate = $item.ReleaseDate
+                    InitialNotifiedAt = $Now.ToString('o')
+                    PriceCompared = 'N'; UnitCompared = 'N'
+                    WeightShown = if ($comparisonDetails[$key] -match '^중량 ') { 'Y' } else { 'N' }
+                    WeightCompared = if ($weightFlags.Weight) { 'Y' } else { 'N' }
+                    PriceDifferenceCompared = 'N'; UnitDifferenceCompared = 'N'
+                    NewPrice = ''; NewPriceChannel = ''; NewPriceSource = ''
+                    RepPrice = ''; RepPriceChannel = ''; RepPriceSource = ''
+                    NewWeight = if ($null -ne $candidate.Weight) { [string]$candidate.Weight } else { '' }
+                    RepWeight = if ($null -ne $representative -and $null -ne $representative.Weight) { [string]$representative.Weight } else { '' }
+                    LastWeightAttemptDate = $today
+                }
+            }
+            Write-CsvState -Path $comparisonPendingPath -Rows @($comparisonById.Values | Sort-Object Brand, Key)
         }
 
         if ($endingDue.Count -gt 0) {
@@ -626,4 +747,285 @@ function Invoke-NewMenuAlert {
     }
 }
 
-Export-ModuleMember -Function Invoke-NewMenuAlert
+function Invoke-PriceComparisonAlert {
+    [CmdletBinding()]
+    param(
+        [string]$McDonaldsCsv,
+        [string]$BurgerKingCsv,
+        [string]$LotteriaCsv,
+        [Parameter(Mandatory = $true)][string]$StateDirectory,
+        [datetime]$Now = (Get-Date),
+        [string]$TelegramBotToken = $env:TELEGRAM_BOT_TOKEN,
+        [string]$TelegramChatId = $env:TELEGRAM_CHAT_ID,
+        [string]$TelegramApiBaseUrl = 'https://api.telegram.org',
+        [switch]$SkipTelegram,
+        [switch]$DoNotReadUserEnvironment,
+        [hashtable]$NutritionHtmlByBrand = @{},
+        [hashtable]$NutritionJsonByBrand = @{},
+        [hashtable]$BlogItemsByMenu = @{},
+        [switch]$SkipExternalNutrition
+    )
+    if (-not $DoNotReadUserEnvironment -and [string]::IsNullOrWhiteSpace($TelegramBotToken)) {
+        $TelegramBotToken = [Environment]::GetEnvironmentVariable('TELEGRAM_BOT_TOKEN', 'User')
+    }
+    if (-not $DoNotReadUserEnvironment -and [string]::IsNullOrWhiteSpace($TelegramChatId)) {
+        $TelegramChatId = [Environment]::GetEnvironmentVariable('TELEGRAM_CHAT_ID', 'User')
+    }
+    New-Item -ItemType Directory -Force -Path $StateDirectory | Out-Null
+    $lockPath = Join-Path $StateDirectory 'new-menu-alert.lock'
+    try {
+        $lock = [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate,
+            [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    } catch {
+        throw 'Another new-menu alert process is already running.'
+    }
+    try {
+        $pendingPath = Join-Path $StateDirectory 'pending-comparisons.csv'
+        $rows = @(Import-CsvState -Path $pendingPath)
+        if ($rows.Count -eq 0) {
+            return [pscustomobject]@{ Status = 'NoPendingComparisons'; Sent = $false; Message = '' }
+        }
+        $stateColumns = @('WeightShown','WeightCompared','PriceDifferenceCompared','UnitDifferenceCompared',
+            'NewPrice','NewPriceChannel','NewPriceSource','RepPrice','RepPriceChannel',
+            'RepPriceSource','NewWeight','RepWeight','LastWeightAttemptDate')
+        foreach ($row in $rows) {
+            foreach ($column in $stateColumns) {
+                if ($null -eq $row.PSObject.Properties[$column]) {
+                    $row | Add-Member -NotePropertyName $column -NotePropertyValue ''
+                }
+            }
+        }
+        $currentItems = [Collections.Generic.List[object]]::new()
+        foreach ($source in @(
+            [pscustomobject]@{Brand='McDonalds';Path=$McDonaldsCsv},
+            [pscustomobject]@{Brand='BurgerKing';Path=$BurgerKingCsv},
+            [pscustomobject]@{Brand='Lotteria';Path=$LotteriaCsv}
+        )) {
+            if (-not [string]::IsNullOrWhiteSpace($source.Path)) {
+                foreach ($item in @(Get-MenuItemsFromCsv -Path $source.Path -Brand $source.Brand)) {
+                    $currentItems.Add($item)
+                }
+            }
+        }
+        foreach ($row in $rows) {
+            $candidate = @($currentItems | Where-Object {
+                $_.Brand -eq $row.Brand -and $_.Key -eq $row.Key
+            } | Select-Object -First 1)
+            if ($candidate.Count -eq 0) { continue }
+            $item = $candidate[0]
+            $representative = Get-RepresentativeItem -Items @($currentItems) -Brand $row.Brand
+            if ($null -eq $item.Price -and $row.NewPrice) {
+                $item.Price = ConvertTo-PositiveNumber -Value $row.NewPrice -Unit price
+                $item.PriceChannel = $row.NewPriceChannel
+                if ($row.NewPriceSource) {
+                    $item | Add-Member -NotePropertyName PriceSource -NotePropertyValue $row.NewPriceSource -Force
+                }
+            }
+            if ($null -eq $item.Weight -and $row.NewWeight) {
+                $item.Weight = ConvertTo-PositiveNumber -Value $row.NewWeight -Unit weight
+            }
+            if ($null -ne $representative) {
+                if ($null -eq $representative.Price -and $row.RepPrice) {
+                    $representative.Price = ConvertTo-PositiveNumber -Value $row.RepPrice -Unit price
+                    $representative.PriceChannel = $row.RepPriceChannel
+                }
+                if ($null -eq $representative.Weight -and $row.RepWeight) {
+                    $representative.Weight = ConvertTo-PositiveNumber -Value $row.RepWeight -Unit weight
+                }
+            }
+        }
+        $due = @($rows | Where-Object {
+            $candidate = $_
+            $Now -ge [datetime]$candidate.InitialNotifiedAt -and
+                @($currentItems | Where-Object {
+                    $_.Brand -eq $candidate.Brand -and $_.Key -eq $candidate.Key
+                }).Count -gt 0
+        })
+        if ($due.Count -eq 0) {
+            return [pscustomobject]@{ Status = 'NoCurrentMenus'; Sent = $false; Message = '' }
+        }
+        $credentials = Get-NaverCredentials -ProjectRoot (Split-Path -Parent $PSScriptRoot)
+        if (($credentials.Id -and $credentials.Secret) -or $BlogItemsByMenu.Count -gt 0) {
+            $attemptPath = Join-Path $StateDirectory 'naver-price-attempts.csv'
+            $attempts = @(Import-CsvState -Path $attemptPath)
+            $attempted = @{}
+            foreach ($attempt in $attempts) {
+                if ($attempt.Date -eq $Now.ToString('yyyy-MM-dd')) {
+                    $attempted['{0}|{1}' -f $attempt.Brand, $attempt.MenuName] = $true
+                }
+            }
+            $targets = [Collections.Generic.List[object]]::new()
+            foreach ($pending in $due) {
+                foreach ($item in @($currentItems | Where-Object {
+                    $_.Brand -eq $pending.Brand -and $_.Key -eq $pending.Key
+                })) { $targets.Add($item) }
+                $representativeName = @{
+                    McDonalds='빅맥'; BurgerKing='와퍼'; Lotteria='리아 불고기'
+                }[$pending.Brand]
+                foreach ($item in @($currentItems | Where-Object {
+                    $_.Brand -eq $pending.Brand -and $_.Name -eq $representativeName
+                } | Select-Object -First 1)) { $targets.Add($item) }
+            }
+            foreach ($item in $targets) {
+                if ($null -ne $item.Price) { continue }
+                if ($item.Name -in @('빅맥', '와퍼', '리아 불고기')) {
+                    $hasCandidatePrice = @($targets | Where-Object {
+                        $_.Brand -eq $item.Brand -and $_.Name -notin @('빅맥', '와퍼', '리아 불고기') -and
+                            $null -ne $_.Price
+                    }).Count -gt 0
+                    if (-not $hasCandidatePrice) { continue }
+                }
+                $id = '{0}|{1}' -f $item.Brand, $item.Name
+                if ($attempted.ContainsKey($id)) { continue }
+                $attempted[$id] = $true
+                $attempts += [pscustomobject]@{
+                    Date=$Now.ToString('yyyy-MM-dd'); Brand=$item.Brand; MenuName=$item.Name
+                }
+                try {
+                    $found = if ($BlogItemsByMenu.ContainsKey($item.Name)) {
+                        Get-NaverSinglePrice -Items @($BlogItemsByMenu[$item.Name]) -MenuName $item.Name
+                    } elseif ($credentials.Id -and $credentials.Secret) {
+                        Search-NaverBlogSinglePrice -MenuName $item.Name `
+                            -ClientId $credentials.Id -ClientSecret $credentials.Secret
+                    } else { $null }
+                    if ($null -ne $found) {
+                        $item.Price = $found.Price
+                        $item.PriceChannel = $found.Channel
+                        $item | Add-Member -NotePropertyName PriceSource -NotePropertyValue $found.Sources[0] -Force
+                    }
+                } catch {
+                    Write-Warning "Naver blog price unavailable for $($item.Name): $($_.Exception.Message)"
+                }
+            }
+            Write-CsvState -Path $attemptPath -Rows @($attempts | Where-Object {
+                $_.Date -eq $Now.ToString('yyyy-MM-dd')
+            })
+        }
+        $weightDue = @($due | Where-Object {
+            $_.WeightCompared -ne 'Y' -and
+                $_.LastWeightAttemptDate -ne $Now.ToString('yyyy-MM-dd')
+        })
+        $weightDetails = @{}
+        if ($weightDue.Count -gt 0) {
+            try {
+                $weightDetails = Get-ComparisonDetails -PendingItems $weightDue `
+                    -CurrentItems @($currentItems) -Kind Weight `
+                    -NutritionHtmlByBrand $NutritionHtmlByBrand `
+                    -NutritionJsonByBrand $NutritionJsonByBrand `
+                    -SkipExternalNutrition:$SkipExternalNutrition
+            } catch {
+                Write-Warning "Weight comparison unavailable: $($_.Exception.Message)"
+            }
+            foreach ($row in $weightDue) {
+                $row.LastWeightAttemptDate = $Now.ToString('yyyy-MM-dd')
+            }
+        }
+        foreach ($row in $due) {
+            $item = @($currentItems | Where-Object {
+                $_.Brand -eq $row.Brand -and $_.Key -eq $row.Key
+            } | Select-Object -First 1)[0]
+            $representative = Get-RepresentativeItem -Items @($currentItems) -Brand $row.Brand
+            if ($null -ne $item.Price) {
+                $row.NewPrice = [string]$item.Price
+                $row.NewPriceChannel = [string]$item.PriceChannel
+                if ($item.PSObject.Properties['PriceSource']) { $row.NewPriceSource = [string]$item.PriceSource }
+            }
+            if ($null -ne $item.Weight) { $row.NewWeight = [string]$item.Weight }
+            if ($null -ne $representative) {
+                if ($null -ne $representative.Price) {
+                    $row.RepPrice = [string]$representative.Price
+                    $row.RepPriceChannel = [string]$representative.PriceChannel
+                    if ($representative.PSObject.Properties['PriceSource']) {
+                        $row.RepPriceSource = [string]$representative.PriceSource
+                    }
+                }
+                if ($null -ne $representative.Weight) { $row.RepWeight = [string]$representative.Weight }
+            }
+        }
+        $details = @{}
+        try {
+            $details = Get-ComparisonDetails -PendingItems $due -CurrentItems @($currentItems) `
+                -Kind Price -SkipExternalNutrition
+        } catch {
+            Write-Warning "Price comparison unavailable: $($_.Exception.Message)"
+        }
+        foreach ($row in $weightDue) {
+            $key = '{0}|{1}' -f $row.Brand, $row.Key
+            if ($weightDetails.ContainsKey($key)) {
+                $existing = if ($details.ContainsKey($key)) { @($details[$key]) } else { @() }
+                $details[$key] = $existing + @($weightDetails[$key])
+            }
+        }
+        Write-CsvState -Path $pendingPath -Rows $rows
+        $newDetails = @{}
+        $updates = @($due | Where-Object {
+            $row = $_
+            $key = '{0}|{1}' -f $row.Brand, $row.Key
+            $newDetails[$key] = @($details[$key] | Where-Object {
+                $line = [string]$_
+                ($line.StartsWith('가격') -and
+                    ($row.PriceCompared -ne 'Y' -or
+                        ($line.Contains('대표 메뉴') -and $row.PriceDifferenceCompared -ne 'Y'))) -or
+                ($line.StartsWith('100g당') -and
+                    ($row.UnitCompared -ne 'Y' -or
+                        ($line.Contains('대표 메뉴') -and $row.UnitDifferenceCompared -ne 'Y'))) -or
+                ($line.StartsWith('중량') -and
+                    ($row.WeightShown -ne 'Y' -or
+                        ($line.Contains('대표 메뉴') -and $row.WeightCompared -ne 'Y')))
+            })
+            $newDetails[$key].Count -gt 0
+        })
+        if ($updates.Count -eq 0) {
+            $remaining = @($rows | Where-Object {
+                -not ($_.PriceCompared -eq 'Y' -and $_.UnitCompared -eq 'Y' -and
+                    $_.WeightCompared -eq 'Y' -and $_.NewPrice -and $_.RepPrice -and
+                    $_.NewWeight -and $_.RepWeight)
+            })
+            if ($remaining.Count -ne $rows.Count) {
+                Write-CsvState -Path $pendingPath -Rows $remaining
+            }
+            return [pscustomobject]@{
+                Status = if ($remaining.Count -eq 0) { 'Complete' } else { 'WaitingForMissingData' }
+                Sent = $false; Message = ''
+            }
+        }
+        $message = Format-ComparisonUpdateMessage -Items $updates -Now $Now -Details $newDetails
+        if (-not $SkipTelegram) {
+            if ([string]::IsNullOrWhiteSpace($TelegramBotToken) -or
+                [string]::IsNullOrWhiteSpace($TelegramChatId)) {
+                throw 'Telegram credentials are not configured. Price comparisons were kept for retry.'
+            }
+            Send-TelegramMessage -BotToken $TelegramBotToken -ChatId $TelegramChatId `
+                -Message $message -ApiBaseUrl $TelegramApiBaseUrl
+        }
+        $byId = @{}
+        foreach ($row in $rows) { $byId['{0}|{1}' -f $row.Brand, $row.Key] = $row }
+        foreach ($item in $updates) {
+            $key = '{0}|{1}' -f $item.Brand, $item.Key
+            $flags = Get-ComparisonFlags -Lines $newDetails[$key]
+            if ($flags.Price) { $byId[$key].PriceCompared = 'Y' }
+            if ($flags.Unit) { $byId[$key].UnitCompared = 'Y' }
+            if ($newDetails[$key] -match '^중량 ') { $byId[$key].WeightShown = 'Y' }
+            if ($flags.Weight) { $byId[$key].WeightCompared = 'Y' }
+            if ($flags.PriceDifference) { $byId[$key].PriceDifferenceCompared = 'Y' }
+            if ($flags.UnitDifference) { $byId[$key].UnitDifferenceCompared = 'Y' }
+            if ($byId[$key].PriceCompared -eq 'Y' -and
+                $byId[$key].UnitCompared -eq 'Y' -and
+                $byId[$key].WeightCompared -eq 'Y' -and
+                $byId[$key].NewPrice -and $byId[$key].RepPrice -and
+                $byId[$key].NewWeight -and $byId[$key].RepWeight) {
+                $byId.Remove($key)
+            }
+        }
+        Write-CsvState -Path $pendingPath -Rows @($byId.Values | Sort-Object Brand, Key)
+        return [pscustomobject]@{
+            Status = if ($SkipTelegram) { 'Simulated' } else { 'Sent' }
+            Sent = $true
+            Message = $message
+        }
+    } finally {
+        if ($null -ne $lock) { $lock.Dispose() }
+    }
+}
+
+Export-ModuleMember -Function Invoke-NewMenuAlert, Invoke-PriceComparisonAlert

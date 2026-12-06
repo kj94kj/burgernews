@@ -16,6 +16,59 @@ Windows 작업 스케줄러에서 원하는 시각과 반복 주기를 지정한
 알림을 보낸 뒤 발견된 메뉴는 `state`에 보관했다가 다음 날 메시지에 포함한다. 전송이
 실패해도 후보를 지우지 않고 다음 실행에서 재시도한다.
 
+신메뉴 알림에는 같은 브랜드의 고정 대표 메뉴(맥도날드 빅맥, 버거킹 와퍼,
+롯데리아 불고기버거)와 비교한 **중량**을 덧붙인다. 가격이 없어도 이 알림을 보낸다.
+가격과 100g당 가격은 별도 `price-comparison-alert.ps1` 단계에서 계산하고 알린다.
+롯데리아의 현재 공식 상품명 `리아 불고기`는 고정 대표 메뉴 `불고기버거`의
+이름 변경으로 취급한다. CSV에 단품 가격이 없으면 Naver 블로그 검색 API의
+첫 페이지에서 가격을 찾는다. 대표 메뉴와 신메뉴의 판매 채널이 모두 명시되고
+같을 때만 대표 메뉴 대비 가격을 비교한다.
+가격·중량 중 하나라도 없으면 그 값이 필요한 비교 항목만 생략한다.
+비교 데이터 수집 오류는 신메뉴 판정과 알림 발송을 막지 않는다.
+
+중량은 [맥도날드 공식 영양정보](https://www.mcdonalds.co.kr/kor/menu/information/nutrition)와
+[롯데리아 공식 영양성분표](https://www.lotteeatz.com/upload/etc/ria/items.html)의
+단품 행에서 메뉴명으로 찾는다. 버거킹은 공식 메뉴 상세 화면의
+`원산지, 영양성분, 알레르기 유발성분` 팝업이 사용하는 공개 API
+[`BKR0347.json`](https://www.burgerking.co.kr/burgerking/BKR0347.json)의
+`allNutrientList`에서 단품 메뉴명과 `weight`를 조회한다. 중량 표를 읽지
+못하면 CSV의 `weightG` 열이 있을 때만 대체 사용한다. 맥도날드와 버거킹의
+현재 CSV에는 가격 및 판매 채널이 없으므로 별도 가격 자료가 필요하다. 맥도날드 공식 영양정보가
+스크립트 요청에 표를 반환하지 않으면 중량 비교도 표시되지 않는다.
+
+### 신메뉴 발견 직후 비교 및 누락 항목 재시도
+
+프로젝트 루트 `.env`에 `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`을 설정한다.
+`.env`는 Git에서 제외한다. 가격 단계는 [NAVER API HUB 블로그 검색 API](https://api.ncloud-docs.com/docs/naver-api-hub-search-blog)에
+`빅아치버거 단품 가격`처럼 검색하고 `display=10`, `start=1`로 첫 페이지 한 번만 조회한다.
+제목과 요약문에서 메뉴명과 `단품 가격 8,900원` 형태를 찾고, 검색 결과마다 한 표씩
+세어 최빈값을 사용한다. 최빈값 동률, 단품 가격 없음, API 실패는 가격 없음으로 처리한다.
+같은 날 다시 찾지 않고, 가격을 찾지 못한 메뉴만 다음 날 재시도한다. CSV에 이미
+가격이 있으면 검색하지 않는다. 검색으로 찾은 가격과 출처 URL은 미완료 비교 상태에
+보관하여 중량 등 다른 값이 늦게 확인되어도 가격을 다시 검색하지 않는다. 비교가
+완료되면 해당 상태를 제거한다. 검색 결과 원문은 저장하지 않는다.
+판매 채널이 확인되지 않으면 메뉴 자체의 가격과 100g당 가격만 표시하며 대표 메뉴 대비
+가격 비교는 생략한다.
+
+[NAVER API HUB 검색 API 약관](https://xv-ncloud.pstatic.net/images/provision/NAVER_API_%C3%AC%C2%84%C2%9C%C3%AB%C2%B9%C2%84%C3%AC%C2%8A%C2%A4_%C3%AC%C2%9D%C2%B4%C3%AC%C2%9A%C2%A9%C3%AC%C2%95%C2%BD%C3%AA%C2%B4%C2%80_APIHUB_261001_KR_clean_v2_1791769880751.pdf#page=8)은
+검색 결과의 가공과 파생 데이터 보관을 제한한다. 운영 적용 전 이 가격 추출 용도가
+허용되는지 확인이 필요하다.
+
+신메뉴·중량 알림과 비교 업데이트는 별도 스크립트로 실행되고 서로 독립적으로 실패를
+처리한다. 신메뉴 알림 직후 비교 단계가 가격을 시도한다. 중량은 신메뉴 알림에서
+먼저 확인하며, 실패한 항목만 다음 날 다시 확인한다. 가격·중량 중 이미 얻은 값은
+미완료 비교 상태에서 재사용한다. 새로 가능한 비교만 별도 업데이트 알림으로 보내고
+발송 이력을 기록한다. 필요한 값과 알림이 모두 완료되면 대기 상태를 지워 이후
+실행에서 가격·중량을 다시 조회하지 않는다. 신메뉴가 없고 대기 상태도 없으면 비교
+단계는 즉시 종료한다.
+
+계산 결과를 파일로 확인하려면 프로젝트 루트에서
+`./scripts/tests/export-comparison-results.ps1`을 실행한다. 테스트용 요약문 가격과
+가격·중량 비교가 `artifacts/test-results/`의 두 텍스트 파일에 저장된다. 실제 Naver
+검색도 확인하려면 `-LiveMenuName '빅아치'`를 붙인다. 이때 실제 검색 가격은 별도의
+`naver-blog-price-live.txt`에 저장되며 판매 채널이 확인되지 않으면 대표 메뉴 대비
+가격 비교에 사용하지 않는다.
+
 맥도날드 `openTimeEnd`를 기준으로 판매 종료일까지 5일 이하로 남은 메뉴는
 `ending-soon-menus.csv`에 정리한다. 종료 하루 전(D-1)에는 별도의 텔레그램 알림을
 보내며, 메뉴 이름과 종료일 조합별 발송 이력을 저장해 같은 알림을 중복 발송하지 않는다.
@@ -131,6 +184,8 @@ state\known-menus.csv
 state\pending-new-menus.csv
 state\notification.json
 state\ending-alerted.csv
+state\naver-price-attempts.csv
+state\pending-comparisons.csv
 ```
 
 시각별 폴더는 실행 이력을 보존한다. `artifacts\latest`에는 검증에 성공한 각 수집기의
@@ -231,5 +286,8 @@ Start-ScheduledTask -TaskName 'BurgerNews-Menu-Collection'
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass `
   -File ".\scripts\tests\new-menu-alert.tests.ps1"
+
+powershell.exe -NoProfile -ExecutionPolicy Bypass `
+  -File ".\scripts\tests\menu-comparison.tests.ps1"
 ```
 

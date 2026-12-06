@@ -2,9 +2,11 @@
 /artifacts/
 /logs/
 /state/
+/.env
 
 # Java build outputs
 **/target/
 **/build/
 **/.gradle/
 
+.env

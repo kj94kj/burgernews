@@ -85,7 +85,7 @@ try {
         (New-MenuRow '1' 'Baseline Burger' '2026-11-01'),
         (New-MenuRow '2' 'Baseline Burger' '2026-11-01')
     )
-    $result = Invoke-NewMenuAlert -BurgerKingCsv $csv -StateDirectory $state -Now $now -SkipTelegram
+    $result = Invoke-NewMenuAlert -BurgerKingCsv $csv -StateDirectory $state -Now $now -SkipTelegram -SkipExternalNutrition
     Assert-Equal 'NoNewMenus' $result.Status 'First run must establish a quiet baseline.'
     Assert-Equal 0 $result.NewCandidateCount 'Duplicate baseline names must be collapsed.'
     Assert-Equal 0 $result.EndingSoonCount 'Burger King image dates must not be treated as end dates.'
@@ -96,7 +96,7 @@ try {
         (New-MenuRow '4' 'Recent Burger' '2026-11-19'),
         (New-MenuRow '5' 'Old Returning Burger' '2026-01-01')
     )
-    $result = Invoke-NewMenuAlert -BurgerKingCsv $csv -StateDirectory $state -Now $now -SkipTelegram
+    $result = Invoke-NewMenuAlert -BurgerKingCsv $csv -StateDirectory $state -Now $now -SkipTelegram -SkipExternalNutrition
     Assert-Equal 'Simulated' $result.Status 'A recent unseen name must be sent.'
     Assert-Equal 1 $result.NewCandidateCount 'Duplicate variants must yield one candidate.'
     Assert-Contains $result.Message 'Recent Burger' 'Recent item must appear in the digest.'
@@ -107,7 +107,7 @@ try {
         (New-MenuRow '3' 'Recent Burger' '2026-11-19'),
         (New-MenuRow '6' 'Late Burger' '2026-11-19')
     )
-    $result = Invoke-NewMenuAlert -BurgerKingCsv $csv -StateDirectory $state -Now $now -SkipTelegram
+    $result = Invoke-NewMenuAlert -BurgerKingCsv $csv -StateDirectory $state -Now $now -SkipTelegram -SkipExternalNutrition
     Assert-Equal 'DeferredUntilNextDay' $result.Status 'A second same-day digest must be deferred.'
     Assert-Equal 1 $result.PendingCount 'Deferred discoveries must remain pending.'
 
@@ -115,7 +115,7 @@ try {
         -BurgerKingCsv $csv `
         -StateDirectory $state `
         -Now $now.AddDays(1) `
-        -SkipTelegram
+        -SkipTelegram -SkipExternalNutrition
     Assert-Equal 'Simulated' $result.Status 'Pending discoveries must be sent the next day.'
     Assert-Contains $result.Message 'Late Burger' 'The next-day digest must include deferred items.'
 
@@ -126,7 +126,7 @@ try {
         -BurgerKingCsv $csv `
         -StateDirectory $state `
         -Now $now.AddDays(2) `
-        -SkipTelegram
+        -SkipTelegram -SkipExternalNutrition
     Assert-Equal 'NoNewMenus' $result.Status 'A previously known old item must not alert when it returns.'
 
     $legacyKnownPath = Join-Path $state 'known-menus.csv'
@@ -137,7 +137,7 @@ try {
         -BurgerKingCsv $csv `
         -StateDirectory $state `
         -Now $now.AddDays(3) `
-        -SkipTelegram
+        -SkipTelegram -SkipExternalNutrition
     Assert-Equal 'NoNewMenus' $result.Status 'Existing state without EverNewTag must remain usable.'
     $migratedRows = @(Import-Csv -LiteralPath $legacyKnownPath -Encoding UTF8)
     Assert-Equal $true ($null -ne $migratedRows[0].PSObject.Properties['EverNewTag']) `
@@ -145,7 +145,7 @@ try {
 
     $retryState = Join-Path $testRoot 'retry-state'
     Write-BurgerKingCsv -Path $csv -Rows @((New-MenuRow '10' 'Retry Baseline' '2026-11-01'))
-    $null = Invoke-NewMenuAlert -BurgerKingCsv $csv -StateDirectory $retryState -Now $now -SkipTelegram
+    $null = Invoke-NewMenuAlert -BurgerKingCsv $csv -StateDirectory $retryState -Now $now -SkipTelegram -SkipExternalNutrition
     Write-BurgerKingCsv -Path $csv -Rows @(
         (New-MenuRow '10' 'Retry Baseline' '2026-11-01'),
         (New-MenuRow '11' 'Retry Burger' '2026-11-19')
@@ -158,7 +158,7 @@ try {
             -Now $now `
             -TelegramBotToken '' `
             -TelegramChatId '' `
-            -DoNotReadUserEnvironment
+            -DoNotReadUserEnvironment -SkipExternalNutrition
     }
     catch {
         $failedAsExpected = $true
@@ -169,7 +169,7 @@ try {
         -BurgerKingCsv $csv `
         -StateDirectory $retryState `
         -Now $now `
-        -SkipTelegram
+        -SkipTelegram -SkipExternalNutrition
     Assert-Equal 'Simulated' $result.Status 'A failed notification must be retryable.'
     Assert-Contains $result.Message 'Retry Burger' 'The retry must retain pending menus.'
 
@@ -200,7 +200,7 @@ try {
         -StateDirectory $endingState `
         -EndingSoonCsv $endingOutput `
         -Now $endingNow `
-        -SkipTelegram
+        -SkipTelegram -SkipExternalNutrition
     Assert-Equal 'Simulated' $result.Status 'A D-1 ending menu must trigger an alert.'
     Assert-Equal 2 $result.EndingSoonCount 'Only menus ending in zero to five days must be listed.'
     Assert-Equal 1 $result.EndingAlertCount 'Only D-1 menus must trigger Telegram alerts.'
@@ -218,7 +218,7 @@ try {
             -Now $endingNow `
             -TelegramBotToken '' `
             -TelegramChatId '' `
-            -DoNotReadUserEnvironment
+            -DoNotReadUserEnvironment -SkipExternalNutrition
     }
     catch {
         $endingFailedAsExpected = $true
@@ -228,7 +228,7 @@ try {
         -McDonaldsCsv $endingCsv `
         -StateDirectory $endingRetryState `
         -Now $endingNow `
-        -SkipTelegram
+        -SkipTelegram -SkipExternalNutrition
     Assert-Equal 1 $retryEndingResult.EndingAlertCount 'A failed D-1 alert must remain retryable.'
 
     $result = Invoke-NewMenuAlert `
@@ -236,7 +236,7 @@ try {
         -StateDirectory $endingState `
         -EndingSoonCsv $endingOutput `
         -Now $endingNow `
-        -SkipTelegram
+        -SkipTelegram -SkipExternalNutrition
     Assert-Equal 0 $result.EndingAlertCount 'The same menu and end date must alert only once.'
 
     $result = Invoke-NewMenuAlert `
@@ -244,7 +244,7 @@ try {
         -StateDirectory $endingState `
         -EndingSoonCsv $endingOutput `
         -Now ([datetime]'2026-11-24T08:00:00') `
-        -SkipTelegram
+        -SkipTelegram -SkipExternalNutrition
     Assert-Equal 1 $result.EndingAlertCount 'A D-5 menu must alert when it reaches D-1.'
     Assert-Contains $result.Message 'D-5 Burger' 'The later D-1 alert must include the menu.'
 
@@ -259,7 +259,7 @@ try {
         -LotteriaCsv $lotteriaCsv `
         -StateDirectory $lotteriaState `
         -Now $lotteriaNow `
-        -SkipTelegram
+        -SkipTelegram -SkipExternalNutrition
     Assert-Equal 'NoNewMenus' $result.Status 'First Lotteria run must establish a quiet baseline.'
     Assert-Equal 0 $result.NewCandidateCount 'Existing NEW badges must not alert on the first run.'
     Assert-Equal 0 $result.EndingSoonCount 'Lotteria image dates are not end dates.'
@@ -275,7 +275,7 @@ try {
         -LotteriaCsv $lotteriaCsv `
         -StateDirectory $lotteriaState `
         -Now $lotteriaNow `
-        -SkipTelegram
+        -SkipTelegram -SkipExternalNutrition
     Assert-Equal 'Simulated' $result.Status 'A new Lotteria NEW badge must trigger an alert.'
     Assert-Equal 1 $result.NewCandidateCount 'Duplicate IDs must yield one candidate.'
     Assert-Contains $result.Message 'New NEW Burger' 'NEW item must appear in the alert.'
@@ -292,7 +292,7 @@ try {
         -LotteriaCsv $lotteriaCsv `
         -StateDirectory $lotteriaState `
         -Now $lotteriaNow.AddDays(1) `
-        -SkipTelegram
+        -SkipTelegram -SkipExternalNutrition
     Assert-Equal 1 $result.NewCandidateCount 'First NEW badge on a known ID must trigger an alert.'
     Assert-Contains $result.Message 'Existing BEST Burger' 'Changed NEW badge must appear.'
     Assert-NotContains $result.Message 'New NEW Burger' 'Previously alerted ID must not repeat.'
@@ -301,7 +301,7 @@ try {
         -LotteriaCsv $lotteriaCsv `
         -StateDirectory $lotteriaState `
         -Now $lotteriaNow.AddDays(2) `
-        -SkipTelegram
+        -SkipTelegram -SkipExternalNutrition
     Assert-Equal 'NoNewMenus' $result.Status 'Already seen NEW badges must not alert again.'
 
     $lotteriaBaselineState = Join-Path $testRoot 'lotteria-baseline-state'
@@ -310,7 +310,7 @@ try {
         -StateDirectory $lotteriaBaselineState `
         -Now $lotteriaNow `
         -NotifyExistingRecent `
-        -SkipTelegram
+        -SkipTelegram -SkipExternalNutrition
     Assert-Equal 3 $result.NewCandidateCount 'Initial opt-in must include only existing NEW badges.'
     Assert-NotContains $result.Message 'New BEST Burger' 'Initial opt-in must exclude BEST.'
 

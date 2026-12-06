@@ -282,6 +282,29 @@ try {
         }
     }
 
+    if (-not $DisableNewMenuAlert -and $successfulMenuOutputs.Count -gt 0) {
+        try {
+            $priceArguments = @{ StateDirectory = $AlertStateDirectory }
+            if ($successfulMenuOutputs.ContainsKey('McDonalds')) {
+                $priceArguments.McDonaldsCsv = $successfulMenuOutputs.McDonalds
+            }
+            if ($successfulMenuOutputs.ContainsKey('BurgerKing')) {
+                $priceArguments.BurgerKingCsv = $successfulMenuOutputs.BurgerKing
+            }
+            if ($successfulMenuOutputs.ContainsKey('Lotteria')) {
+                $priceArguments.LotteriaCsv = $successfulMenuOutputs.Lotteria
+            }
+            Write-RunLog 'Checking price comparisons separately.'
+            $priceOutput = @(& (Join-Path $PSScriptRoot 'price-comparison-alert.ps1') @priceArguments)
+            Write-CollectorOutput -Lines $priceOutput
+        }
+        catch {
+            $message = "Price comparison alert failed: $($_.Exception.Message)"
+            $failures.Add($message)
+            Write-RunLog -Level ERROR -Message $message
+        }
+    }
+
     if ($failures.Count -gt 0) {
         $exitCode = 1
         Write-RunLog -Level ERROR -Message "Failed collector count: $($failures.Count)"
