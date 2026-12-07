@@ -5,6 +5,11 @@ public record RawMenuItem(
         String id,
         String korName,
         String openTimeStart,
-        String openTimeEnd
+        String openTimeEnd,
+        String description,
+        String imageUrl
 ) {
+    public RawMenuItem(String id, String korName, String openTimeStart, String openTimeEnd) {
+        this(id, korName, openTimeStart, openTimeEnd, "", "");
+    }
 }

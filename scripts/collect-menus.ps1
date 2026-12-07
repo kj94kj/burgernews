@@ -45,6 +45,7 @@ $logPath = Join-Path $LogDirectory ("collect-{0}-{1}.log" -f $day, $runId)
 $failures = [System.Collections.Generic.List[string]]::new()
 $successfulMenuOutputs = @{}
 $exitCode = 0
+Import-Module (Join-Path $PSScriptRoot 'NewMenuAlert.psm1') -Force
 
 function Write-RunLog {
     param(
@@ -149,6 +150,7 @@ try {
             }
 
             Test-CollectorOutput -Path $mcdonaldsOutput
+            Merge-MenuContentCsv -Path $mcdonaldsOutput -PreviousPath (Join-Path $latestDirectory 'mcdonalds-menu.csv') -Brand McDonalds -RecentDays $NewMenuRecentDays
             Publish-LatestOutput -Source $mcdonaldsOutput -FileName 'mcdonalds-menu.csv'
             $successfulMenuOutputs.McDonalds = $mcdonaldsOutput
             Write-RunLog "McDonalds collection completed: $mcdonaldsOutput"
@@ -187,6 +189,7 @@ try {
             }
 
             Test-CollectorOutput -Path $burgerKingOutput
+            Merge-MenuContentCsv -Path $burgerKingOutput -PreviousPath (Join-Path $latestDirectory 'burgerking-menu.csv') -Brand BurgerKing -RecentDays $NewMenuRecentDays
             Publish-LatestOutput -Source $burgerKingOutput -FileName 'burgerking-menu.csv'
             $burgerKingRawOutput = Join-Path $runOutputDirectory 'burgerking-menu-raw.csv'
             if (Test-Path -LiteralPath $burgerKingRawOutput -PathType Leaf) {
@@ -229,6 +232,7 @@ try {
             }
 
             Test-CollectorOutput -Path $lotteriaOutput
+            Merge-MenuContentCsv -Path $lotteriaOutput -PreviousPath (Join-Path $latestDirectory 'lotteria-menu.csv') -Brand Lotteria
             Publish-LatestOutput -Source $lotteriaOutput -FileName 'lotteria-menu.csv'
             $successfulMenuOutputs.Lotteria = $lotteriaOutput
             Write-RunLog "Lotteria collection completed: $lotteriaOutput"

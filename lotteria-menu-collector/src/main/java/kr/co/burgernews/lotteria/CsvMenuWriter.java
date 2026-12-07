@@ -15,10 +15,10 @@ public final class CsvMenuWriter {
                 Files.createDirectories(parent);
             }
             try (BufferedWriter writer = Files.newBufferedWriter(output, StandardCharsets.UTF_8)) {
-                writeRow(writer, "menuCd", "menuNm", "price", "menuImgPath", "newTag");
+                writeRow(writer, "menuCd", "menuNm", "price", "menuImgPath", "newTag", "description", "imageUrl");
                 for (MenuItem menu : menus) {
                     writeRow(writer, menu.menuCode(), menu.menuName(), menu.price(),
-                            menu.imageUrl(), menu.newTag() ? "Y" : "N");
+                            menu.imageUrl(), menu.newTag() ? "Y" : "N", "", menu.imageUrl());
                 }
             }
         } catch (IOException e) {

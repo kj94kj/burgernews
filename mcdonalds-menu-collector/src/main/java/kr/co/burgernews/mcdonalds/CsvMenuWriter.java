@@ -24,7 +24,7 @@ public final class CsvMenuWriter {
 
         try (BufferedWriter writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8)) {
             writer.write('\uFEFF');
-            writer.write("메뉴 이름,openTimeStart,openTimeEnd");
+            writer.write("메뉴 이름,openTimeStart,openTimeEnd,description,imageUrl");
             writer.newLine();
             for (MenuItem menu : menus) {
                 writer.write(csv(menu.normalizedName()));
@@ -32,6 +32,10 @@ public final class CsvMenuWriter {
                 writer.write(csv(menu.openTimeStart()));
                 writer.write(',');
                 writer.write(csv(menu.openTimeEnd()));
+                writer.write(',');
+                writer.write(csv(menu.description()));
+                writer.write(',');
+                writer.write(csv(menu.imageUrl()));
                 writer.newLine();
             }
         }

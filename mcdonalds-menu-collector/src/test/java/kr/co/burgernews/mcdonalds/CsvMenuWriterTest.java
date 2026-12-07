@@ -22,7 +22,7 @@ class CsvMenuWriterTest {
         new CsvMenuWriter().write(output, List.of(item));
 
         List<String> lines = Files.readAllLines(output, StandardCharsets.UTF_8);
-        assertEquals("\uFEFF메뉴 이름,openTimeStart,openTimeEnd", lines.get(0));
-        assertEquals("\"쉼표, 버거\",start,end", lines.get(1));
+        assertEquals("\uFEFF메뉴 이름,openTimeStart,openTimeEnd,description,imageUrl", lines.get(0));
+        assertEquals("\"쉼표, 버거\",start,end,,", lines.get(1));
     }
 }

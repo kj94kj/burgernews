@@ -29,7 +29,8 @@ class CsvMenuWriterTest {
         assertTrue(csv.startsWith("menuCd,menuNm,menuImgPath,imageDate,classification,newTag"));
         assertTrue(csv.contains("\"와퍼, \"\"특선\"\"\""));
         assertTrue(csv.contains("신메뉴,Y"));
-        assertTrue(csv.lines().findFirst().orElseThrow().endsWith(",menuKey"));
+        assertTrue(csv.lines().findFirst().orElseThrow().endsWith(",menuKey,description,imageUrl"));
+        assertTrue(csv.contains(",,https://img/2026/11/01/a.png"));
     }
 
     @Test

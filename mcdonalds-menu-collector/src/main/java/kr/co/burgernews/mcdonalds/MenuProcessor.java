@@ -26,7 +26,7 @@ public final class MenuProcessor {
             return new MenuItem(
                     raw.id(), raw.korName(), normalizer.normalize(raw.korName()),
                     raw.openTimeStart(), raw.openTimeEnd(), parsedStart, parsedEnd,
-                    classifier.classify(parsedStart, parsedEnd));
+                    classifier.classify(parsedStart, parsedEnd), raw.description(), raw.imageUrl());
         }).toList();
     }
 }

@@ -12,8 +12,18 @@ public record MenuItem(
         String openTimeEnd,
         Optional<LocalDateTime> parsedOpenTimeStart,
         Optional<LocalDateTime> parsedOpenTimeEnd,
-        MenuType type
+        MenuType type,
+        String description,
+        String imageUrl
 ) {
+    public MenuItem(String id, String originalName, String normalizedName,
+                    String openTimeStart, String openTimeEnd,
+                    Optional<LocalDateTime> parsedOpenTimeStart,
+                    Optional<LocalDateTime> parsedOpenTimeEnd, MenuType type) {
+        this(id, originalName, normalizedName, openTimeStart, openTimeEnd,
+                parsedOpenTimeStart, parsedOpenTimeEnd, type, "", "");
+    }
+
     public MenuItem {
         parsedOpenTimeStart = parsedOpenTimeStart == null ? Optional.empty() : parsedOpenTimeStart;
         parsedOpenTimeEnd = parsedOpenTimeEnd == null ? Optional.empty() : parsedOpenTimeEnd;

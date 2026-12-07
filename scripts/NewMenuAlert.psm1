@@ -191,6 +191,238 @@ function Get-CsvColumnValue {
     return ''
 }
 
+function Get-MenuContentValue {
+    param([object]$Current, [object]$Cached, [string]$Field)
+    foreach ($source in @($Current, $Cached)) {
+        if ($null -ne $source) {
+            $value = Get-CsvColumnValue -Row $source -Names @($Field)
+            if ($value) { return $value }
+        }
+    }
+    return ''
+}
+
+function Get-BurgerKingMenuContent {
+    param([string]$MenuCode, [string]$MenuName, [scriptblock]$Fetcher)
+    if ($null -ne $Fetcher) {
+        $response = & $Fetcher $MenuCode
+    } else {
+        # Same official form/envelope used by the existing Burger King clients.
+        $message = @{
+            header = @{
+                result=$true; error_code=''; error_text=''; info_text=''
+                message_version=''; login_session_id=''; trcode='BKR0634'
+            }
+            body = @{ menuCd=$MenuCode }
+        } | ConvertTo-Json -Depth 6 -Compress
+        $response = Invoke-RestMethod -Uri 'https://www.burgerking.co.kr/burgerking/BKR0634.json' `
+            -Method Post -Body @{message=$message} `
+            -ContentType 'application/x-www-form-urlencoded; charset=UTF-8' `
+            -Headers @{Accept='application/json'; Referer="https://www.burgerking.co.kr/menu/detail/$MenuCode"} `
+            -TimeoutSec 8 -ErrorAction Stop
+    }
+    if ($response -is [string]) { $response = $response | ConvertFrom-Json }
+    if ($null -eq $response -or -not $response.PSObject.Properties['body']) {
+        throw 'Official detail response has no body.'
+    }
+    $body = $response.body
+    if ($null -eq $body -or -not $body.PSObject.Properties['menuDesc'] -or
+        $body.menuDesc -isnot [string] -or [string]::IsNullOrWhiteSpace($body.menuDesc)) {
+        throw 'Official detail response has no usable body.menuDesc.'
+    }
+    $code = Get-CsvColumnValue -Row $body -Names @('menuCd')
+    $name = Get-CsvColumnValue -Row $body -Names @('cover_name')
+    if (($code -and $code -ne $MenuCode) -or ($name -and
+        (ConvertTo-MenuKey (ConvertTo-MenuDisplayName -Name $name -Brand BurgerKing)) -ne
+        (ConvertTo-MenuKey (ConvertTo-MenuDisplayName -Name $MenuName -Brand BurgerKing)))) {
+        throw 'Official detail response does not match the requested menu.'
+    }
+    $image = Get-CsvColumnValue -Row $body -Names @('menuImgPath')
+    $uri = $null
+    if (-not [uri]::TryCreate($image, [UriKind]::Absolute, [ref]$uri) -or
+        $uri.Scheme -ne 'https' -or $uri.UserInfo -or
+        $uri.Host -notin @('mob-prd.burgerking.co.kr', 'www.burgerking.co.kr')) { $image = '' }
+    return [pscustomobject]@{description=$body.menuDesc; imageUrl=$image}
+}
+
+function Get-LotteriaMenuContent {
+    param([string]$MenuCode, [string]$MenuName, [scriptblock]$Fetcher)
+    if ($MenuCode -notmatch '^REP_\d+$') { throw 'Invalid official Lotteria product ID.' }
+    $url = "https://www.lotteeatz.com/products/introductions/$($MenuCode)?rccode=brnd_main&brandCode=RIA"
+    if ($null -ne $Fetcher) {
+        $html = [string](& $Fetcher $url)
+    } else {
+        $response = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 8 -ErrorAction Stop
+        $html = [string]$response.Content
+    }
+    # Bound the match to the verified product header, ending before its price area.
+    # Never use other btext paragraphs (allergens, notices, recommendations).
+    $html = [regex]::Replace($html, '(?s)<!--.*?-->', '')
+    $header = [regex]::Match($html, '(?is)<div\b[^>]*\bclass\s*=\s*["'']prod-detail-header["''][^>]*>(?<content>.*?)<div\b[^>]*\bclass\s*=\s*["'']prod-tit-wrap["'']')
+    if (-not $header.Success) { throw 'Official detail HTML has no product header.' }
+    $text = $header.Groups['content'].Value
+    $name = [regex]::Match($text, '(?is)<div\b[^>]*\bclass\s*=\s*["'']prod-tit["''][^>]*>(?<name>.*?)(?:<span\b|</div>)')
+    $paragraphs = [regex]::Matches($text, '(?is)<p\b[^>]*\bclass\s*=\s*["'']btext["''][^>]*>(?<description>.*?)</p>')
+    if (-not $name.Success -or $paragraphs.Count -ne 1) {
+        throw 'Official detail HTML has no unambiguous menu name and description.'
+    }
+    $sourceName = [Net.WebUtility]::HtmlDecode([regex]::Replace($name.Groups['name'].Value, '(?s)<[^>]+>', '')).Trim()
+    if ((ConvertTo-MenuKey $sourceName) -ne (ConvertTo-MenuKey $MenuName)) {
+        throw 'Official detail page does not match the requested menu.'
+    }
+    $description = [regex]::Replace($paragraphs[0].Groups['description'].Value, '(?is)<br\s*/?>', "`n")
+    $description = [Net.WebUtility]::HtmlDecode([regex]::Replace($description, '(?s)<[^>]+>', '')).Trim()
+    if (-not $description) { throw 'Official detail HTML has an empty menu description.' }
+    return [pscustomobject]@{description=$description}
+}
+
+function Get-MenuContentRole {
+    param([object]$Row, [string]$Brand, [datetime]$Now, [int]$RecentDays)
+    $name = Get-CsvColumnValue -Row $Row -Names @('menuNm', (ConvertFrom-Utf8Literal '66mU64m0IOydtOumhA=='))
+    if (-not $name) { return '' }
+    if ($Brand -eq 'BurgerKing' -and $name -match '\(\s*L\s*\)') { return '' }
+    $nameKey = ConvertTo-MenuKey ($name -replace '[®™]', '')
+    if ($nameKey -eq (ConvertTo-MenuKey (Get-RepresentativeMenuName -Brand $Brand))) { return 'Representative' }
+    if ($Brand -eq 'Lotteria') {
+        if ((Get-CsvColumnValue -Row $Row -Names @('newTag')) -ceq 'Y') { return 'New' }
+        return ''
+    }
+    $dateField = if ($Brand -eq 'McDonalds') { 'openTimeStart' } else { 'imageDate' }
+    $release = ConvertFrom-MenuDate -Value (Get-CsvColumnValue -Row $Row -Names @($dateField)) -Brand $Brand
+    $end = ConvertFrom-MenuDate -Value (Get-CsvColumnValue -Row $Row -Names @('openTimeEnd', 'saleEndDate', 'endDate')) -Brand $Brand
+    if ($null -ne $release -and $release.Date -ge $Now.Date.AddDays(-$RecentDays) -and
+        $release.Date -le $Now.Date.AddDays(7) -and ($null -eq $end -or $end.Date -ge $Now.Date)) { return 'New' }
+    return ''
+}
+
+# Reuse the last official collection; only missing or changed targets need details.
+# Match with the same identity rules as alert ingestion; retain all source columns.
+function Merge-MenuContentCsv {
+    [CmdletBinding()]
+    param([string]$Path, [string]$PreviousPath,
+        [ValidateSet('McDonalds', 'BurgerKing', 'Lotteria')][string]$Brand,
+        [datetime]$Now = (Get-Date), [int]$RecentDays = 45,
+        [scriptblock]$BurgerKingDetailFetcher,
+        [scriptblock]$LotteriaDetailFetcher)
+    $previous = @{}
+    if (Test-Path -LiteralPath $PreviousPath -PathType Leaf) {
+        foreach ($row in @(Import-Csv -LiteralPath $PreviousPath -Encoding UTF8)) {
+            $key = Get-MenuContentKey -Row $row -Brand $Brand
+            $previous[$key] = $row
+        }
+    }
+    $rows = @(Import-Csv -LiteralPath $Path -Encoding UTF8)
+    foreach ($row in $rows) {
+        $key = Get-MenuContentKey -Row $row -Brand $Brand
+        $old = if ($previous.ContainsKey($key)) { $previous[$key] } else { $null }
+        $role = Get-MenuContentRole -Row $row -Brand $Brand -Now $Now -RecentDays $RecentDays
+        if (-not $role) {
+            foreach ($field in @('description', 'imageUrl')) {
+                $row | Add-Member -NotePropertyName $field -NotePropertyValue '' -Force
+            }
+            continue
+        }
+        foreach ($field in @('description', 'imageUrl')) {
+            $value = Get-MenuContentValue -Current $row -Cached $old -Field $field
+            if ($field -eq 'imageUrl' -and -not (Get-CsvColumnValue -Row $row -Names @('imageUrl'))) {
+                $sourceImage = Get-CsvColumnValue -Row $row -Names @('menuImgPath')
+                if ($sourceImage) { $value = $sourceImage }
+            }
+            $row | Add-Member -NotePropertyName $field -NotePropertyValue $value -Force
+        }
+        if ($Brand -eq 'BurgerKing') {
+            $sourceChanged = $null -ne $old -and (
+                (Get-CsvColumnValue -Row $row -Names @('menuCd')) -ne (Get-CsvColumnValue -Row $old -Names @('menuCd')) -or
+                $row.imageUrl -ne (Get-CsvColumnValue -Row $old -Names @('imageUrl', 'menuImgPath')))
+            if (-not $row.description -or -not $row.imageUrl -or $sourceChanged) {
+                try {
+                    $detail = Get-BurgerKingMenuContent -MenuCode $row.menuCd -MenuName $row.menuNm -Fetcher $BurgerKingDetailFetcher
+                    $row.description = $detail.description
+                    if (-not $row.imageUrl) { $row.imageUrl = $detail.imageUrl }
+                } catch {
+                    Write-Warning "Official description unavailable for BurgerKing/$($row.menuNm): $($_.Exception.Message)"
+                }
+            }
+        }
+        if ($Brand -eq 'Lotteria') {
+            $nameKey = ConvertTo-MenuKey $row.menuNm
+            $sourceChanged = $null -ne $old -and (
+                $nameKey -ne (ConvertTo-MenuKey $old.menuNm) -or
+                $row.imageUrl -ne (Get-CsvColumnValue -Row $old -Names @('imageUrl', 'menuImgPath')))
+            if (-not $row.description -or $sourceChanged) {
+                try {
+                    $detail = Get-LotteriaMenuContent -MenuCode $row.menuCd -MenuName $row.menuNm -Fetcher $LotteriaDetailFetcher
+                    $row.description = $detail.description
+                } catch {
+                    Write-Warning "Official description unavailable for Lotteria/$($row.menuNm): $($_.Exception.Message)"
+                }
+            }
+        }
+    }
+    Write-CsvState -Path $Path -Rows $rows
+}
+
+function Get-MenuContentKey {
+    param([object]$Row, [string]$Brand)
+    if ($Brand -eq 'Lotteria') { return Get-CsvColumnValue -Row $Row -Names @('menuCd') }
+    $name = Get-CsvColumnValue -Row $Row -Names @('menuNm', (ConvertFrom-Utf8Literal '66mU64m0IOydtOumhA=='))
+    return ConvertTo-MenuKey (ConvertTo-MenuDisplayName -Name $name -Brand $Brand)
+}
+
+function Get-MenuContentReport {
+    param([string]$Path, [string]$Brand, [datetime]$Now = (Get-Date), [int]$RecentDays = 45)
+    foreach ($row in @(Import-Csv -LiteralPath $Path -Encoding UTF8)) {
+        $role = Get-MenuContentRole -Row $row -Brand $Brand -Now $Now -RecentDays $RecentDays
+        if (-not $role) { continue }
+        $description = Get-CsvColumnValue -Row $row -Names @('description')
+        $image = Get-CsvColumnValue -Row $row -Names @('imageUrl')
+        [pscustomobject]@{
+            Brand=$Brand; Key=(Get-MenuContentKey -Row $row -Brand $Brand)
+            Name=(Get-CsvColumnValue -Row $row -Names @('menuNm', (ConvertFrom-Utf8Literal '66mU64m0IOydtOumhA==')))
+            Role=$role; description=$description; imageUrl=$image
+            ContentStatus=if ($description -and $image) { 'Complete' } else { 'Missing' }
+            UpdatedAt=$Now.ToString('o')
+        }
+    }
+}
+
+function Save-MenuContentReport {
+    param([string]$StateDirectory, [object[]]$Rows, [string[]]$Brands)
+    New-Item -ItemType Directory -Force -Path $StateDirectory | Out-Null
+    $lock = [IO.File]::Open((Join-Path $StateDirectory 'new-menu-alert.lock'), [IO.FileMode]::OpenOrCreate,
+        [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    try {
+        $path = Join-Path $StateDirectory 'menu-content.csv'
+        $byId = @{}
+        foreach ($row in @(Import-CsvState -Path $path | Where-Object Brand -notin $Brands)) {
+            $byId['{0}|{1}' -f $row.Brand, $row.Key] = $row
+        }
+        $current = @{}
+        foreach ($row in $Rows) {
+            $id = '{0}|{1}' -f $row.Brand, $row.Key
+            $byId[$id] = $row
+            $current[$id] = $row
+        }
+        Write-CsvState -Path $path -Rows @($byId.Values | Sort-Object Brand, Role, Name)
+        # Update content only in existing comparison records; no price lookups or alerts.
+        foreach ($filename in @('menu-records.csv', 'representative-menus.csv')) {
+            $recordPath = Join-Path $StateDirectory $filename
+            if (-not (Test-Path -LiteralPath $recordPath -PathType Leaf)) { continue }
+            $records = @(Import-CsvState -Path $recordPath)
+            foreach ($record in $records) {
+                $id = '{0}|{1}' -f $record.Brand, $record.Key
+                $item = if ($current.ContainsKey($id)) { $current[$id] } else { $null }
+                foreach ($field in @('description', 'imageUrl')) {
+                    $value = Get-MenuContentValue -Current $item -Cached $record -Field $field
+                    $record | Add-Member -NotePropertyName $field -NotePropertyValue $value -Force
+                }
+            }
+            Write-CsvState -Path $recordPath -Rows $records
+        }
+        return $path
+    } finally { $lock.Dispose() }
+}
+
 function Get-MenuItemsFromCsv {
     param(
         [Parameter(Mandatory = $true)][string]$Path,
@@ -256,6 +488,8 @@ function Get-MenuItemsFromCsv {
                 Price       = $price
                 Weight      = $weight
                 PriceChannel = $priceChannel
+                description = Get-CsvColumnValue -Row $row -Names @('description')
+                imageUrl    = Get-CsvColumnValue -Row $row -Names @('imageUrl', 'menuImgPath')
             }
         }
         else {
@@ -281,6 +515,11 @@ function Get-MenuItemsFromCsv {
             }
             if ($null -eq $byKey[$key].Weight -and $null -ne $weight) {
                 $byKey[$key].Weight = $weight
+            }
+            foreach ($field in @('description', 'imageUrl')) {
+                if (-not $byKey[$key].$field) {
+                    $byKey[$key].$field = Get-CsvColumnValue -Row $row -Names @($field)
+                }
             }
         }
     }
@@ -420,6 +659,14 @@ function Save-RepresentativeRecords {
                 [string][math]::Round(100 * [decimal]$price / [decimal]$weight, 0, [MidpointRounding]::AwayFromZero)
             } else { '' }
             UpdatedAt = $Now.ToString('o')
+            description = Get-MenuContentValue -Current $item -Cached $old -Field description
+            imageUrl = Get-MenuContentValue -Current $item -Cached $old -Field imageUrl
+        }
+    }
+    foreach ($record in $records.Values) {
+        foreach ($field in @('description', 'imageUrl')) {
+            $value = Get-MenuContentValue -Current $record -Field $field
+            $record | Add-Member -NotePropertyName $field -NotePropertyValue $value -Force
         }
     }
     Write-CsvState -Path $Path -Rows @($records.Values | Sort-Object Brand)
@@ -430,7 +677,8 @@ function Save-MenuRecords {
         [string]$Path,
         [object[]]$Rows,
         [datetime]$Now,
-        [string[]]$ActiveIds
+        [string[]]$ActiveIds,
+        [object[]]$Items = @()
     )
     $records = @{}
     foreach ($record in @(Import-CsvState -Path $Path)) {
@@ -464,6 +712,8 @@ function Save-MenuRecords {
         $active = $id -in $ActiveIds
         $records[$id] = [pscustomobject]@{
             Brand = $row.Brand; Key = $row.Key; Name = $row.Name
+            description = Get-MenuContentValue -Current $row -Cached $old -Field description
+            imageUrl = Get-MenuContentValue -Current $row -Cached $old -Field imageUrl
             RepresentativeMenu = Get-RepresentativeMenuName -Brand $row.Brand
             ReleaseDate = $row.ReleaseDate
             InitialNotifiedAt = $row.InitialNotifiedAt
@@ -502,6 +752,21 @@ function Save-MenuRecords {
                 [string][math]::Round(100 * ($newUnit - $repUnit) / $repUnit, 1,
                     [MidpointRounding]::AwayFromZero)
             } else { '' }
+        }
+    }
+    foreach ($item in $Items) {
+        $id = '{0}|{1}' -f $item.Brand, $item.Key
+        if (-not $records.ContainsKey($id)) { continue }
+        $record = $records[$id]
+        foreach ($field in @('description', 'imageUrl')) {
+            $value = Get-MenuContentValue -Current $item -Cached $record -Field $field
+            $record | Add-Member -NotePropertyName $field -NotePropertyValue $value -Force
+        }
+    }
+    foreach ($record in $records.Values) {
+        foreach ($field in @('description', 'imageUrl')) {
+            $value = Get-MenuContentValue -Current $record -Field $field
+            $record | Add-Member -NotePropertyName $field -NotePropertyValue $value -Force
         }
     }
     Write-CsvState -Path $Path -Rows @($records.Values | Sort-Object Brand, Key)
@@ -810,6 +1075,15 @@ function Invoke-NewMenuAlert {
         $pendingOutput = @($pendingById.Values | Sort-Object Brand, Key)
         Write-CsvState -Path $knownPath -Rows $knownOutput
         Write-CsvState -Path $pendingPath -Rows $pendingOutput
+        # Refresh content for completed records as well as pending comparisons.
+        $contentRecordPath = Join-Path $StateDirectory 'menu-records.csv'
+        if (Test-Path -LiteralPath $contentRecordPath -PathType Leaf) {
+            Save-MenuRecords -Path $contentRecordPath -Rows @() -Items @($currentItems) -Now $Now -ActiveIds @()
+        }
+        $contentRepresentativePath = Join-Path $StateDirectory 'representative-menus.csv'
+        if (Test-Path -LiteralPath $contentRepresentativePath -PathType Leaf) {
+            Save-RepresentativeRecords -Path $contentRepresentativePath -Items @($currentItems) -Now $Now
+        }
 
         $endingSoon = @($currentItems |
             Where-Object {
@@ -914,7 +1188,7 @@ function Invoke-NewMenuAlert {
             }
             Write-CsvState -Path $comparisonPendingPath -Rows @($comparisonById.Values | Sort-Object Brand, Key)
             Save-MenuRecords -Path (Join-Path $StateDirectory 'menu-records.csv') `
-                -Rows @($comparisonById.Values) -Now $Now -ActiveIds @($comparisonById.Keys)
+                -Items @($currentItems) -Rows @($comparisonById.Values) -Now $Now -ActiveIds @($comparisonById.Keys)
         }
 
         if ($endingDue.Count -gt 0) {
@@ -1264,7 +1538,7 @@ function Invoke-PriceComparisonAlert {
             $incomplete = @($newRows | Where-Object {
                 -not ($_.NewPrice -and $_.NewWeight -and $_.RepPrice -and $_.RepWeight)
             } | ForEach-Object { '{0}|{1}' -f $_.Brand, $_.Key })
-            Save-MenuRecords -Path $recordPath -Rows $newRows -Now $Now -ActiveIds $incomplete
+            Save-MenuRecords -Path $recordPath -Items @($currentItems) -Rows $newRows -Now $Now -ActiveIds $incomplete
             return [pscustomobject]@{
                 Status='Collected'; Sent=$false; Message=''
                 NewMenuCount=$newRows.Count; RepresentativeCount=$representativeIds.Count
@@ -1273,7 +1547,7 @@ function Invoke-PriceComparisonAlert {
         }
         Write-CsvState -Path $pendingPath -Rows $rows
         Save-MenuRecords -Path (Join-Path $StateDirectory 'menu-records.csv') `
-            -Rows $rows -Now $Now -ActiveIds @($rows | ForEach-Object { '{0}|{1}' -f $_.Brand, $_.Key })
+            -Items @($currentItems) -Rows $rows -Now $Now -ActiveIds @($rows | ForEach-Object { '{0}|{1}' -f $_.Brand, $_.Key })
         $newDetails = @{}
         $updates = @($due | Where-Object {
             $row = $_
@@ -1301,7 +1575,7 @@ function Invoke-PriceComparisonAlert {
             if ($remaining.Count -ne $rows.Count) {
                 Write-CsvState -Path $pendingPath -Rows $remaining
                 Save-MenuRecords -Path (Join-Path $StateDirectory 'menu-records.csv') `
-                    -Rows $rows -Now $Now `
+                    -Items @($currentItems) -Rows $rows -Now $Now `
                     -ActiveIds @($remaining | ForEach-Object { '{0}|{1}' -f $_.Brand, $_.Key })
             }
             return [pscustomobject]@{
@@ -1339,7 +1613,7 @@ function Invoke-PriceComparisonAlert {
         }
         Write-CsvState -Path $pendingPath -Rows @($byId.Values | Sort-Object Brand, Key)
         Save-MenuRecords -Path (Join-Path $StateDirectory 'menu-records.csv') `
-            -Rows $rows -Now $Now -ActiveIds @($byId.Keys)
+            -Items @($currentItems) -Rows $rows -Now $Now -ActiveIds @($byId.Keys)
         return [pscustomobject]@{
             Status = if ($SkipTelegram) { 'Simulated' } else { 'Sent' }
             Sent = $true
@@ -1350,4 +1624,4 @@ function Invoke-PriceComparisonAlert {
     }
 }
 
-Export-ModuleMember -Function Invoke-NewMenuAlert, Invoke-PriceComparisonAlert
+Export-ModuleMember -Function Invoke-NewMenuAlert, Invoke-PriceComparisonAlert, Merge-MenuContentCsv, Get-MenuContentReport, Save-MenuContentReport

@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import kr.co.burgernews.mcdonalds.model.RawMenuItem;
 
 import java.util.ArrayList;
+import java.net.URI;
 import java.util.List;
 import java.util.logging.Logger;
 
@@ -70,9 +71,29 @@ public final class MenuJsonParser {
                     id,
                     korName,
                     textOrEmpty(itemNode.get("openTimeStart")),
-                    textOrEmpty(itemNode.get("openTimeEnd"))));
+                    textOrEmpty(itemNode.get("openTimeEnd")),
+                    textOrEmpty(itemNode.get("korContent")),
+                    officialImageUrl(textOrEmpty(itemNode.get("pcImageUrl")))));
         }
         return new MenuPage(totalCount, items);
+    }
+
+    private static String officialImageUrl(String value) {
+        if (value.isBlank()) {
+            return "";
+        }
+        try {
+            URI uri = URI.create("https://www.mcdonalds.co.kr/").resolve(value);
+            if (!"https".equalsIgnoreCase(uri.getScheme())
+                    || !"www.mcdonalds.co.kr".equalsIgnoreCase(uri.getHost())
+                    || uri.getUserInfo() != null) {
+                return "";
+            }
+            return uri.toASCIIString();
+        } catch (IllegalArgumentException e) {
+            LOGGER.warning("공식 이미지 URL 형식을 확인할 수 없어 빈 값으로 저장합니다.");
+            return "";
+        }
     }
 
     private static Integer readTotalCount(JsonNode node) throws MenuDataException {

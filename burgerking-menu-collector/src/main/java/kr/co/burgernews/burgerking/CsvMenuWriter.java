@@ -11,7 +11,7 @@ import java.util.List;
 public final class CsvMenuWriter {
     private final MenuNameNormalizer nameNormalizer = new MenuNameNormalizer();
     private static final String[] HEADER = {
-            "menuCd", "menuNm", "menuImgPath", "imageDate", "classification", "newTag", "menuKey"
+            "menuCd", "menuNm", "menuImgPath", "imageDate", "classification", "newTag", "menuKey", "description", "imageUrl"
     };
 
     public void write(Path output, List<MenuItem> menus) throws MenuCollectionException {
@@ -35,7 +35,9 @@ public final class CsvMenuWriter {
                                     : menu.imageDate().format(DateTimeFormatter.ISO_LOCAL_DATE),
                             menu.classification().displayName(),
                             menu.newTag() ? "Y" : "N",
-                            nameNormalizer.key(menu.menuName())
+                            nameNormalizer.key(menu.menuName()),
+                            "",
+                            menu.imageUrl()
                     });
                 }
             }
