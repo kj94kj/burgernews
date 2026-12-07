@@ -188,6 +188,10 @@ try {
 
             Test-CollectorOutput -Path $burgerKingOutput
             Publish-LatestOutput -Source $burgerKingOutput -FileName 'burgerking-menu.csv'
+            $burgerKingRawOutput = Join-Path $runOutputDirectory 'burgerking-menu-raw.csv'
+            if (Test-Path -LiteralPath $burgerKingRawOutput -PathType Leaf) {
+                Publish-LatestOutput -Source $burgerKingRawOutput -FileName 'burgerking-menu-raw.csv'
+            }
             $successfulMenuOutputs.BurgerKing = $burgerKingOutput
             Write-RunLog "BurgerKing collection completed: $burgerKingOutput"
         }

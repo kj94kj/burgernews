@@ -17,8 +17,12 @@ public final class Main {
             List<MenuItem> menus = new MenuProcessor().process(rawMenus, LocalDate.now());
 
             new ConsoleReporter().print(menus, System.out);
-            new CsvMenuWriter().write(options.output(), menus);
+            CsvMenuWriter writer = new CsvMenuWriter();
+            Path rawOutput = CsvMenuWriter.rawOutputPath(options.output());
+            writer.writeRaw(rawOutput, rawMenus);
+            writer.write(options.output(), menus);
             System.out.println("CSV 저장 완료: " + options.output().toAbsolutePath());
+            System.out.println("원본 CSV 저장 완료: " + rawOutput.toAbsolutePath());
         } catch (IllegalArgumentException e) {
             System.err.println("입력 오류: " + e.getMessage());
             printUsage();

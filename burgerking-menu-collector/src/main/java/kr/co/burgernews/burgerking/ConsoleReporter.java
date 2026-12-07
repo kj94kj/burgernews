@@ -17,6 +17,6 @@ public final class ConsoleReporter {
                     menu.newTag() ? "Y" : "N");
             out.printf("  이미지: %s%n", menu.imageUrl().isBlank() ? "-" : menu.imageUrl());
         }
-        out.printf("%n총 %d개 (menuCd 기준 중복 제거 후)%n", menus.size());
+        out.printf("%n총 %d개 (메뉴 식별 키 기준 중복 제거 후)%n", menus.size());
     }
 }

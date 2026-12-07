@@ -8,6 +8,23 @@ Windows 작업 스케줄러에서 원하는 시각과 반복 주기를 지정한
 재등장한 메뉴를 제외하고, 처음 본 이름 중 출시일이 최근 45일 이내인 메뉴를 신메뉴로
 판정한다. 출시일 정보가 없는 새 이름은 누락 방지를 위해 신메뉴 후보로 포함한다.
 버거킹처럼 같은 이름의 단품/세트가 여러 행으로 존재하는 경우에는 한 메뉴로 합친다.
+버거킹 수집 CSV는 저장 전에 `(L)` 변형을 제외하고 같은 식별 키의 메뉴를 한 행으로 합친다.
+이 규칙은 수집기와 CSV 저장 코드에 적용하며, 기존 CSV를 사후 수정하지 않는다.
+`(L)`을 제외한 원본 코드·상품명·이미지·NEW 태그는
+`burgerking-menu-raw.csv`에 보존하고, 일반 CSV에는 대표 코드와 공백을 제거한 `menuKey`를 기록한다.
+대표 코드·이름은 단품을 우선하고 코드 순으로 결정하며, NEW 태그는 하나라도 있으면 유지하고
+이미지 날짜는 그룹의 가장 최신 날짜를 사용한다. `(R)`·더블 등 구성 차이는 이름 키에 남긴다.
+알림에서 메뉴 이름을 비교할 때는 공백을 무시하여 `해장와퍼`와 `해장 와퍼`처럼
+띄어쓰기만 다른 이름도 한 메뉴로 처리한다. 수집 대상에 남은 `(R)` 등 크기·구성 표시는 유지한다.
+수집 CSV의 이름은 출처의 표기이므로 공백 차이가 남아 있을 수 있다. 앱의 감지·대기·발송·비교
+기록은 이름 자체가 아니라 `Brand + Key`로 저장하고 조회한다. 맥도날드와 버거킹의 `Key`는
+HTML 엔티티 해제, Unicode NFKC 정규화, 공백·보이지 않는 공백 제거, 소문자 변환으로 만든다.
+롯데리아는 상품 ID를 `Key`로 사용한다. 저장 공통 함수 `Write-CsvState`에서도 이 규칙과
+중복 병합을 강제하므로, 처음 수집하는 메뉴도 특정 메뉴명 치환 없이 동일하게 처리된다.
+화면·메시지용 `Name`은 식별에 사용하지 않으며, 한국어 띄어쓰기를 임의로 교정하지 않는다.
+원본 수집 CSV는 수정하지 않는다. 기존 감지·대기·발송·비교 기록은 알림 실행 시
+새 이름 키로 합치며, 원본은 `state/backups/menu-names-*`에 보관한다.
+이미 발송한 기록과 확보한 가격·중량은 유지하므로 이름 정리만으로 재알림하지 않는다.
 롯데리아는 상품 ID를 기록하고 `newTag=Y`인 메뉴만 신메뉴 후보로 삼는다. 기존 상품에
 `NEW` 배지가 처음 붙어도 후보에 넣는다. `BEST` 등 다른 배지와 이미지 경로 날짜는
 신메뉴 판정에 사용하지 않는다.
@@ -47,6 +64,7 @@ Windows 작업 스케줄러에서 원하는 시각과 반복 주기를 지정한
 가격이 있으면 검색하지 않는다. 검색으로 찾은 가격과 출처 URL은 미완료 비교 상태에
 보관하여 중량 등 다른 값이 늦게 확인되어도 가격을 다시 검색하지 않는다. 비교가
 완료되면 해당 상태를 제거한다. 검색 결과 원문은 저장하지 않는다.
+텔레그램 가격 알림에는 출처 URL을 표시하지 않는다.
 판매 채널이 확인되지 않으면 메뉴 자체의 가격과 100g당 가격만 표시하며 대표 메뉴 대비
 가격 비교는 생략한다.
 
@@ -61,6 +79,12 @@ Windows 작업 스케줄러에서 원하는 시각과 반복 주기를 지정한
 발송 이력을 기록한다. 필요한 값과 알림이 모두 완료되면 대기 상태를 지워 이후
 실행에서 가격·중량을 다시 조회하지 않는다. 신메뉴가 없고 대기 상태도 없으면 비교
 단계는 즉시 종료한다.
+
+신메뉴별 실제 수집값과 계산 결과는 `state/menu-records.csv`에 한 행씩 갱신한다.
+단품 가격·판매 채널·출처 URL, 중량, 대표 메뉴 값, 가격·중량 차이와 증감률,
+각 메뉴의 100g당 가격을 기록한다. 확인되지 않은 값은 빈칸으로 남긴다.
+비교가 완료되어 `pending-comparisons.csv`에서 빠져도 이 기록은 남는다.
+기존에 알림을 마친 메뉴는 과거 가격·중량을 복원할 근거가 없어 자동으로 채우지 않는다.
 
 계산 결과를 파일로 확인하려면 프로젝트 루트에서
 `./scripts/tests/export-comparison-results.ps1`을 실행한다. 테스트용 요약문 가격과
@@ -173,10 +197,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass `
 ```text
 artifacts\yyyy-MM-dd\HHmmss-fff\mcdonalds-menu.csv
 artifacts\yyyy-MM-dd\HHmmss-fff\burgerking-menu.csv
+artifacts\yyyy-MM-dd\HHmmss-fff\burgerking-menu-raw.csv
 artifacts\yyyy-MM-dd\HHmmss-fff\lotteria-menu.csv
 artifacts\yyyy-MM-dd\HHmmss-fff\ending-soon-menus.csv
 artifacts\latest\mcdonalds-menu.csv
 artifacts\latest\burgerking-menu.csv
+artifacts\latest\burgerking-menu-raw.csv
 artifacts\latest\lotteria-menu.csv
 artifacts\latest\ending-soon-menus.csv
 logs\collect-yyyy-MM-dd-HHmmss-fff.log
@@ -186,6 +212,7 @@ state\notification.json
 state\ending-alerted.csv
 state\naver-price-attempts.csv
 state\pending-comparisons.csv
+state\menu-records.csv
 ```
 
 시각별 폴더는 실행 이력을 보존한다. `artifacts\latest`에는 검증에 성공한 각 수집기의
@@ -284,6 +311,12 @@ Start-ScheduledTask -TaskName 'BurgerNews-Menu-Collection'
 판매 종료 5일 목록, D-1 알림과 중복 방지를 검증한다.
 
 ```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass `
+  -File ".\scripts\tests\powershell-compatibility.tests.ps1"
+
+powershell.exe -NoProfile -ExecutionPolicy Bypass `
+  -File ".\scripts\tests\menu-names.tests.ps1"
+
 powershell.exe -NoProfile -ExecutionPolicy Bypass `
   -File ".\scripts\tests\new-menu-alert.tests.ps1"
 

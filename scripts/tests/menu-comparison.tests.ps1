@@ -148,6 +148,14 @@ try {
     $result = Invoke-PriceComparisonAlert -LotteriaCsv $csvPath -StateDirectory $statePath `
         -Now ([datetime]'2026-12-07') -SkipTelegram -SkipExternalNutrition
     Assert-Equal 'NoPendingComparisons' $result.Status
+    $record = @(Import-Csv (Join-Path $statePath 'menu-records.csv') | Where-Object Key -eq 'new')[0]
+    Assert-Equal 'Complete' $record.Status
+    Assert-Equal '6100' $record.NewPrice
+    Assert-Equal '220' $record.NewWeightG
+    Assert-Equal '1100' $record.PriceDifference
+    Assert-Equal '22.0' ('{0:0.0}' -f [decimal]$record.PriceChangePercent)
+    Assert-Equal '2773' $record.NewPricePer100g
+    Assert-Equal '10.9' ('{0:0.0}' -f [decimal]$record.UnitPriceChangePercent)
 
     $bkCsvPath = Join-Path $testRoot 'burgerking.csv'
     $bkStatePath = Join-Path $testRoot 'bk-state'
@@ -165,6 +173,10 @@ try {
     Assert-Equal 1 $result.NewCandidateCount
     Assert-Contains $result.Message '+34g, +11.9%'
     Assert-Equal $false ($result.Message.Contains('100g당'))
+    $record = @(Import-Csv (Join-Path $bkStatePath 'menu-records.csv') | Where-Object Key -eq '신제품와퍼')[0]
+    Assert-Equal 'Pending' $record.Status
+    Assert-Equal '' $record.NewPrice
+    Assert-Equal '320' $record.NewWeightG
 
     # Search immediately after the new-menu alert, then wait a day after a miss.
     $result = Invoke-PriceComparisonAlert -BurgerKingCsv $bkCsvPath -StateDirectory $bkStatePath `
@@ -198,6 +210,11 @@ try {
         -Now ([datetime]'2026-12-08') -SkipTelegram -SkipExternalNutrition `
         -NutritionJsonByBrand @{BurgerKing=$burgerKingNutrition} -BlogItemsByMenu $blogItems
     Assert-Equal 'NoPendingComparisons' $result.Status
+    $record = @(Import-Csv (Join-Path $bkStatePath 'menu-records.csv') | Where-Object Key -eq '신제품와퍼')[0]
+    Assert-Equal 'Complete' $record.Status
+    Assert-Equal '6100' $record.NewPrice
+    Assert-Equal '320' $record.NewWeightG
+    Assert-Equal '1906' $record.NewPricePer100g
 
     # A found price is cached while weight is missing; only weight is retried tomorrow.
     $weightStatePath = Join-Path $testRoot 'weight-state'

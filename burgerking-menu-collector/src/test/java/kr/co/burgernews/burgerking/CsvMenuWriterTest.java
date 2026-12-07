@@ -10,6 +10,7 @@ import java.time.LocalDate;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class CsvMenuWriterTest {
     @TempDir
@@ -28,5 +29,34 @@ class CsvMenuWriterTest {
         assertTrue(csv.startsWith("menuCd,menuNm,menuImgPath,imageDate,classification,newTag"));
         assertTrue(csv.contains("\"와퍼, \"\"특선\"\"\""));
         assertTrue(csv.contains("신메뉴,Y"));
+        assertTrue(csv.lines().findFirst().orElseThrow().endsWith(",menuKey"));
+    }
+
+    @Test
+    void keepsAllOriginalNamesAndCodesInSeparateRawCsv() throws Exception {
+        Path output = tempDir.resolve("menus.csv");
+        Path rawOutput = CsvMenuWriter.rawOutputPath(output);
+        List<RawMenuItem> raw = List.of(
+                new RawMenuItem("1", "한정 후추 버거", "https://img/single.png", false),
+                new RawMenuItem("2", "한정후추버거 세트", "https://img/set.png", true));
+        new CsvMenuWriter().writeRaw(rawOutput, raw);
+        List<String> lines = Files.readAllLines(rawOutput, StandardCharsets.UTF_8);
+        assertEquals(3, lines.size());
+        assertTrue(lines.get(1).contains("1,한정 후추 버거,"));
+        assertTrue(lines.get(2).contains("2,한정후추버거 세트,"));
+    }
+
+    @Test
+    void neverPersistsLargeVariantsInEitherCsv() throws Exception {
+        Path output = tempDir.resolve("filtered.csv");
+        CsvMenuWriter writer = new CsvMenuWriter();
+        writer.write(output, List.of(
+                new MenuItem("1", "음료(R)", "", null, MenuClassification.UNKNOWN_DATE, false),
+                new MenuItem("2", "음료 (L)", "", null, MenuClassification.UNKNOWN_DATE, false)));
+        writer.writeRaw(CsvMenuWriter.rawOutputPath(output), List.of(
+                new RawMenuItem("1", "음료(R)", "", false),
+                new RawMenuItem("2", "음료 ( L ) 세트", "", false)));
+        assertEquals(2, Files.readAllLines(output, StandardCharsets.UTF_8).size());
+        assertEquals(2, Files.readAllLines(CsvMenuWriter.rawOutputPath(output), StandardCharsets.UTF_8).size());
     }
 }

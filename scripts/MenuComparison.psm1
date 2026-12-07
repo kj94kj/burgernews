@@ -171,9 +171,6 @@ function Get-ComparisonDetails {
                     $percent = [math]::Round(100 * $difference / $repPrice, 1, [MidpointRounding]::AwayFromZero)
                     $line += ' (대표 메뉴 {0:N0}원 대비 {1:+#,0;-#,0;0}원, {2:+0.0;-0.0;0.0}%)' -f $repPrice, $difference, $percent
                 }
-                if ($item.PSObject.Properties['PriceSource']) {
-                    $line += ' (출처: {0})' -f $item.PriceSource
-                }
                 $lines.Add($line)
             }
             if ($Kind -ne 'Price' -and $null -ne $itemWeight) {

@@ -1,7 +1,10 @@
-Set-StrictMode -Version Latest
+﻿Set-StrictMode -Version Latest
 
 Import-Module (Join-Path $PSScriptRoot 'MenuComparison.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'NaverBlogPrice.psm1') -Force
+
+$script:MenuStateFiles = @('known-menus.csv', 'pending-new-menus.csv', 'ending-alerted.csv',
+    'pending-comparisons.csv', 'menu-records.csv')
 
 function ConvertFrom-Utf8Literal {
     param([Parameter(Mandatory = $true)][string]$Base64)
@@ -12,9 +15,116 @@ function ConvertFrom-Utf8Literal {
 function ConvertTo-MenuKey {
     param([Parameter(Mandatory = $true)][string]$Name)
 
-    $normalized = $Name.Normalize([Text.NormalizationForm]::FormKC).Trim()
-    $normalized = [regex]::Replace($normalized, '\s+', ' ')
+    $normalized = [Net.WebUtility]::HtmlDecode($Name).Normalize([Text.NormalizationForm]::FormKC).Trim()
+    $normalized = [regex]::Replace($normalized, '[\s\u200B\uFEFF]+', '')
     return $normalized.ToLowerInvariant()
+}
+
+function ConvertTo-MenuDisplayName {
+    param([string]$Name, [string]$Brand)
+
+    $nameText = [Net.WebUtility]::HtmlDecode($Name) -replace '[\u200B\uFEFF]', ''
+    $nameText = [regex]::Replace($nameText.Trim(), '\s+', ' ')
+    # Display text is source data, never the identity of a menu. Do not add
+    # product-specific spelling corrections or infer Korean word boundaries.
+    return $nameText
+}
+
+function Get-PreferredMenuDisplayName {
+    param([string]$First, [string]$Second, [string]$Brand)
+
+    # Stable selection regardless of API row order; retain supplied word boundaries.
+    return @(@(
+        (ConvertTo-MenuDisplayName -Name $First -Brand $Brand),
+        (ConvertTo-MenuDisplayName -Name $Second -Brand $Brand)
+    ) | Sort-Object @{Expression = { [regex]::Matches($_, ' ').Count }; Descending = $true},
+        @{Expression = { $_ }})[0]
+}
+
+function Merge-MenuStateRows {
+    param([AllowEmptyCollection()][object[]]$Rows, [string]$FileName)
+
+    $byId = @{}
+    $flags = @('EverNewTag', 'PriceCompared', 'UnitCompared', 'WeightShown', 'WeightCompared',
+        'PriceDifferenceCompared', 'UnitDifferenceCompared')
+    $earliestDates = @('FirstSeen', 'DiscoveredAt', 'InitialNotifiedAt', 'NotifiedAt')
+    $latestDates = @('LastSeen', 'ReleaseDate', 'UpdatedAt', 'CompletedAt', 'LastWeightAttemptDate')
+    foreach ($row in @($Rows | Sort-Object @{Expression = {
+        $dateProperty = $_.PSObject.Properties['UpdatedAt']
+        if ($null -eq $dateProperty) { $dateProperty = $_.PSObject.Properties['LastSeen'] }
+        if ($null -eq $dateProperty) { $dateProperty = $_.PSObject.Properties['InitialNotifiedAt'] }
+        if ($null -ne $dateProperty) { [string]$dateProperty.Value } else { '' }
+    }; Descending = $true}, Key)) {
+        $row.Name = ConvertTo-MenuDisplayName -Name $row.Name -Brand $row.Brand
+        if ($row.Brand -ne 'Lotteria') { $row.Key = ConvertTo-MenuKey -Name $row.Key }
+        $id = '{0}|{1}' -f $row.Brand, $row.Key
+        if ($FileName -eq 'ending-alerted.csv') { $id += '|' + $row.EndDate }
+        if (-not $byId.ContainsKey($id)) {
+            $byId[$id] = $row
+            continue
+        }
+        $target = $byId[$id]
+        $target.Name = Get-PreferredMenuDisplayName -First $target.Name -Second $row.Name -Brand $row.Brand
+        # Keep a price, channel and source together when recovering cached data.
+        foreach ($prefix in @('New', 'Rep', 'Representative')) {
+            $priceField = $prefix + 'Price'
+            $priceProperty = $target.PSObject.Properties[$priceField]
+            if ($null -ne $priceProperty -and [string]::IsNullOrWhiteSpace([string]$priceProperty.Value)) {
+                foreach ($suffix in @('Price', 'PriceChannel', 'PriceSource')) {
+                    $property = $row.PSObject.Properties[$prefix + $suffix]
+                    if ($null -ne $property) { $target.($prefix + $suffix) = $property.Value }
+                }
+            }
+        }
+        foreach ($property in $row.PSObject.Properties) {
+            $field = $property.Name
+            $value = [string]$property.Value
+            if ($field -in @('Brand', 'Key', 'Name') -or
+                $field -match '^(New|Rep|Representative)Price(Channel|Source)?$') { continue }
+            $current = [string]$target.$field
+            if ($field -in $flags) {
+                if ($value -eq 'Y') { $target.$field = 'Y' }
+            } elseif ($field -in $earliestDates -or $field -in $latestDates) {
+                if (-not [string]::IsNullOrWhiteSpace($value) -and (
+                    [string]::IsNullOrWhiteSpace($current) -or
+                    ($field -in $earliestDates -and [datetime]$value -lt [datetime]$current) -or
+                    ($field -in $latestDates -and [datetime]$value -gt [datetime]$current))) {
+                    $target.$field = $value
+                }
+            } elseif ($field -eq 'Status') {
+                if ($value -eq 'Pending') { $target.Status = 'Pending' }
+            } elseif ([string]::IsNullOrWhiteSpace($current)) {
+                $target.$field = $property.Value
+            }
+        }
+        if ($null -ne $target.PSObject.Properties['Status'] -and $target.Status -eq 'Pending') {
+            $target.CompletedAt = ''
+        }
+    }
+    return @($byId.Values | Sort-Object Brand, Key, @{Expression = {
+        if ($null -ne $_.PSObject.Properties['EndDate']) { $_.EndDate } else { '' }
+    }})
+}
+
+function Update-MenuNameState {
+    # Caller holds new-menu-alert.lock. Back up only files changed by this migration.
+    param([string]$StateDirectory)
+
+    $backupDirectory = Join-Path $StateDirectory ('backups/menu-names-' +
+        (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '-' + [guid]::NewGuid().ToString('N'))
+    foreach ($fileName in $script:MenuStateFiles) {
+        $path = Join-Path $StateDirectory $fileName
+        $rows = @(Import-CsvState -Path $path)
+        if ($rows.Count -eq 0) { continue }
+        $before = ($rows | ConvertTo-Csv -NoTypeInformation) -join "`n"
+        $normalized = @(Merge-MenuStateRows -Rows $rows -FileName $fileName)
+        $after = ($normalized | ConvertTo-Csv -NoTypeInformation) -join "`n"
+        if ($before -cne $after) {
+            New-Item -ItemType Directory -Path $backupDirectory -Force | Out-Null
+            Copy-Item -LiteralPath $path -Destination (Join-Path $backupDirectory $fileName)
+            Write-CsvState -Path $path -Rows $normalized
+        }
+    }
 }
 
 function ConvertFrom-MenuDate {
@@ -128,7 +238,7 @@ function Get-MenuItemsFromCsv {
             continue
         }
 
-        $name = [regex]::Replace($name.Trim(), '\s+', ' ')
+        $name = ConvertTo-MenuDisplayName -Name $name -Brand $Brand
         $key = if ($Brand -eq 'Lotteria') { $menuCode.Trim() } else { ConvertTo-MenuKey -Name $name }
         $price = ConvertTo-PositiveNumber -Value (Get-CsvColumnValue -Row $row -Names @('price')) -Unit price
         $weight = ConvertTo-PositiveNumber -Value (Get-CsvColumnValue -Row $row -Names @('weightG')) -Unit weight
@@ -149,6 +259,7 @@ function Get-MenuItemsFromCsv {
             }
         }
         else {
+            $byKey[$key].Name = Get-PreferredMenuDisplayName -First $byKey[$key].Name -Second $name -Brand $Brand
             if ($Brand -eq 'Lotteria' -and $tag -ceq 'Y') {
                 $byKey[$key].NewTag = $true
             }
@@ -196,6 +307,12 @@ function Write-CsvState {
         [AllowEmptyCollection()][object[]]$Rows
     )
 
+    # Enforce the identity contract at the shared persistence boundary, including
+    # future callers that supply names/keys directly instead of using CSV ingestion.
+    $fileName = [IO.Path]::GetFileName($Path)
+    if ($fileName -in $script:MenuStateFiles -and $null -ne $Rows -and $Rows.Count -gt 0) {
+        $Rows = @(Merge-MenuStateRows -Rows $Rows -FileName $fileName)
+    }
     $temporaryPath = '{0}.{1}.tmp' -f $Path, ([guid]::NewGuid().ToString('N'))
     if ($null -eq $Rows -or $Rows.Count -eq 0) {
         Set-Content -LiteralPath $temporaryPath -Value '' -Encoding UTF8
@@ -278,6 +395,79 @@ function Get-RepresentativeItem {
         Select-Object -First 1)
     if ($found.Count -eq 0) { return $null }
     return $found[0]
+}
+
+function Save-MenuRecords {
+    param(
+        [string]$Path,
+        [object[]]$Rows,
+        [datetime]$Now,
+        [string[]]$ActiveIds
+    )
+    $records = @{}
+    foreach ($record in @(Import-CsvState -Path $Path)) {
+        $records['{0}|{1}' -f $record.Brand, $record.Key] = $record
+    }
+    foreach ($row in $Rows) {
+        $id = '{0}|{1}' -f $row.Brand, $row.Key
+        $old = if ($records.ContainsKey($id)) { $records[$id] } else { $null }
+        $newPrice = ConvertTo-PositiveNumber -Value $row.NewPrice -Unit price
+        $repPrice = ConvertTo-PositiveNumber -Value $row.RepPrice -Unit price
+        $newWeight = ConvertTo-PositiveNumber -Value $row.NewWeight -Unit weight
+        $repWeight = ConvertTo-PositiveNumber -Value $row.RepWeight -Unit weight
+        $sameChannel = $null -ne $newPrice -and $null -ne $repPrice -and
+            $row.NewPriceChannel -and $row.NewPriceChannel -ne 'unknown' -and
+            $row.NewPriceChannel -eq $row.RepPriceChannel
+        $newUnit = if ($null -ne $newPrice -and $null -ne $newWeight) {
+            100 * $newPrice / $newWeight
+        } else { $null }
+        $repUnit = if ($null -ne $repPrice -and $null -ne $repWeight) {
+            100 * $repPrice / $repWeight
+        } else { $null }
+        $active = $id -in $ActiveIds
+        $records[$id] = [pscustomobject]@{
+            Brand = $row.Brand; Key = $row.Key; Name = $row.Name
+            RepresentativeMenu = @{McDonalds='빅맥';BurgerKing='와퍼';Lotteria='불고기버거'}[$row.Brand]
+            ReleaseDate = $row.ReleaseDate
+            InitialNotifiedAt = $row.InitialNotifiedAt
+            Status = if ($active) { 'Pending' } else { 'Complete' }
+            UpdatedAt = $Now.ToString('o')
+            CompletedAt = if ($active) { '' } elseif ($null -ne $old -and $old.CompletedAt) {
+                $old.CompletedAt
+            } else { $Now.ToString('o') }
+            NewPrice = if ($null -ne $newPrice) { [string]$newPrice } else { '' }
+            NewPriceChannel = $row.NewPriceChannel
+            NewPriceSource = $row.NewPriceSource
+            NewWeightG = if ($null -ne $newWeight) { [string]$newWeight } else { '' }
+            RepresentativePrice = if ($null -ne $repPrice) { [string]$repPrice } else { '' }
+            RepresentativePriceChannel = $row.RepPriceChannel
+            RepresentativePriceSource = $row.RepPriceSource
+            RepresentativeWeightG = if ($null -ne $repWeight) { [string]$repWeight } else { '' }
+            PriceDifference = if ($sameChannel) { [string]($newPrice - $repPrice) } else { '' }
+            PriceChangePercent = if ($sameChannel) {
+                [string][math]::Round(100 * ($newPrice - $repPrice) / $repPrice, 1,
+                    [MidpointRounding]::AwayFromZero)
+            } else { '' }
+            WeightDifferenceG = if ($null -ne $newWeight -and $null -ne $repWeight) {
+                [string]($newWeight - $repWeight)
+            } else { '' }
+            WeightChangePercent = if ($null -ne $newWeight -and $null -ne $repWeight) {
+                [string][math]::Round(100 * ($newWeight - $repWeight) / $repWeight, 1,
+                    [MidpointRounding]::AwayFromZero)
+            } else { '' }
+            NewPricePer100g = if ($null -ne $newUnit) {
+                [string][math]::Round($newUnit, 0, [MidpointRounding]::AwayFromZero)
+            } else { '' }
+            RepresentativePricePer100g = if ($null -ne $repUnit) {
+                [string][math]::Round($repUnit, 0, [MidpointRounding]::AwayFromZero)
+            } else { '' }
+            UnitPriceChangePercent = if ($sameChannel -and $null -ne $newUnit -and $null -ne $repUnit) {
+                [string][math]::Round(100 * ($newUnit - $repUnit) / $repUnit, 1,
+                    [MidpointRounding]::AwayFromZero)
+            } else { '' }
+        }
+    }
+    Write-CsvState -Path $Path -Rows @($records.Values | Sort-Object Brand, Key)
 }
 
 function Format-ComparisonUpdateMessage {
@@ -472,6 +662,7 @@ function Invoke-NewMenuAlert {
     }
 
     try {
+        Update-MenuNameState -StateDirectory $StateDirectory
         $knownPath = Join-Path $StateDirectory 'known-menus.csv'
         $pendingPath = Join-Path $StateDirectory 'pending-new-menus.csv'
         $metadataPath = Join-Path $StateDirectory 'notification.json'
@@ -574,6 +765,7 @@ function Invoke-NewMenuAlert {
                     }
                     $newCandidateCount++
                 }
+                if ($pendingById.ContainsKey($id)) { $pendingById[$id].Name = $item.Name }
             }
         }
 
@@ -684,6 +876,8 @@ function Invoke-NewMenuAlert {
                 }
             }
             Write-CsvState -Path $comparisonPendingPath -Rows @($comparisonById.Values | Sort-Object Brand, Key)
+            Save-MenuRecords -Path (Join-Path $StateDirectory 'menu-records.csv') `
+                -Rows @($comparisonById.Values) -Now $Now -ActiveIds @($comparisonById.Keys)
         }
 
         if ($endingDue.Count -gt 0) {
@@ -780,6 +974,7 @@ function Invoke-PriceComparisonAlert {
         throw 'Another new-menu alert process is already running.'
     }
     try {
+        Update-MenuNameState -StateDirectory $StateDirectory
         $pendingPath = Join-Path $StateDirectory 'pending-comparisons.csv'
         $rows = @(Import-CsvState -Path $pendingPath)
         if ($rows.Count -eq 0) {
@@ -813,6 +1008,7 @@ function Invoke-PriceComparisonAlert {
             } | Select-Object -First 1)
             if ($candidate.Count -eq 0) { continue }
             $item = $candidate[0]
+            $row.Name = $item.Name
             $representative = Get-RepresentativeItem -Items @($currentItems) -Brand $row.Brand
             if ($null -eq $item.Price -and $row.NewPrice) {
                 $item.Price = ConvertTo-PositiveNumber -Value $row.NewPrice -Unit price
@@ -957,6 +1153,8 @@ function Invoke-PriceComparisonAlert {
             }
         }
         Write-CsvState -Path $pendingPath -Rows $rows
+        Save-MenuRecords -Path (Join-Path $StateDirectory 'menu-records.csv') `
+            -Rows $rows -Now $Now -ActiveIds @($rows | ForEach-Object { '{0}|{1}' -f $_.Brand, $_.Key })
         $newDetails = @{}
         $updates = @($due | Where-Object {
             $row = $_
@@ -983,6 +1181,9 @@ function Invoke-PriceComparisonAlert {
             })
             if ($remaining.Count -ne $rows.Count) {
                 Write-CsvState -Path $pendingPath -Rows $remaining
+                Save-MenuRecords -Path (Join-Path $StateDirectory 'menu-records.csv') `
+                    -Rows $rows -Now $Now `
+                    -ActiveIds @($remaining | ForEach-Object { '{0}|{1}' -f $_.Brand, $_.Key })
             }
             return [pscustomobject]@{
                 Status = if ($remaining.Count -eq 0) { 'Complete' } else { 'WaitingForMissingData' }
@@ -1018,6 +1219,8 @@ function Invoke-PriceComparisonAlert {
             }
         }
         Write-CsvState -Path $pendingPath -Rows @($byId.Values | Sort-Object Brand, Key)
+        Save-MenuRecords -Path (Join-Path $StateDirectory 'menu-records.csv') `
+            -Rows $rows -Now $Now -ActiveIds @($byId.Keys)
         return [pscustomobject]@{
             Status = if ($SkipTelegram) { 'Simulated' } else { 'Sent' }
             Sent = $true
