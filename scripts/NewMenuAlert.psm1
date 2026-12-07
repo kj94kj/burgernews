@@ -382,19 +382,47 @@ function Get-ComparisonFlags {
     return [pscustomobject]@{
         Price = $joined -match '(?m)^가격 '
         Unit = $joined -match '(?m)^100g당 '
-        Weight = $joined -match '(?m)^중량 .*대표 메뉴'
-        PriceDifference = $joined -match '(?m)^가격 .*대표 메뉴'
-        UnitDifference = $joined -match '(?m)^100g당 .*대표 메뉴'
+        Weight = $joined -match '(?m)^중량 .* 대비 '
+        PriceDifference = $joined -match '(?m)^가격 .* 대비 '
+        UnitDifference = $joined -match '(?m)^100g당 .* 대비 '
     }
 }
 
 function Get-RepresentativeItem {
     param([object[]]$Items, [string]$Brand)
-    $name = @{ McDonalds='빅맥'; BurgerKing='와퍼'; Lotteria='리아 불고기' }[$Brand]
-    $found = @($Items | Where-Object { $_.Brand -eq $Brand -and $_.Name -eq $name } |
+    $names = @((ConvertTo-MenuKey (Get-RepresentativeMenuName -Brand $Brand)))
+    if ($Brand -eq 'Lotteria') { $names += '불고기버거' }
+    $found = @($Items | Where-Object {
+        $_.Brand -eq $Brand -and (ConvertTo-MenuKey ($_.Name -replace '[®™]', '')) -in $names
+    } |
         Select-Object -First 1)
     if ($found.Count -eq 0) { return $null }
     return $found[0]
+}
+
+function Save-RepresentativeRecords {
+    param([string]$Path, [object[]]$Items, [datetime]$Now)
+    $records = @{}
+    foreach ($row in @(Import-CsvState -Path $Path)) { $records[$row.Brand] = $row }
+    foreach ($brand in @('McDonalds', 'BurgerKing', 'Lotteria')) {
+        $item = Get-RepresentativeItem -Items $Items -Brand $brand
+        if ($null -eq $item) { continue }
+        $old = if ($records.ContainsKey($brand)) { $records[$brand] } else { $null }
+        $price = if ($null -ne $item.Price) { [string]$item.Price } elseif ($null -ne $old) { $old.Price } else { '' }
+        $weight = if ($null -ne $item.Weight) { [string]$item.Weight } elseif ($null -ne $old) { $old.WeightG } else { '' }
+        $records[$brand] = [pscustomobject]@{
+            Brand = $brand; Key = $item.Key; Name = $item.Name
+            Price = $price
+            PriceChannel = if ($null -ne $item.Price) { $item.PriceChannel } elseif ($null -ne $old) { $old.PriceChannel } else { '' }
+            PriceSource = if ($item.PSObject.Properties['PriceSource']) { $item.PriceSource } elseif ($null -eq $item.Price -and $null -ne $old) { $old.PriceSource } else { '' }
+            WeightG = $weight
+            PricePer100g = if ($price -and $weight) {
+                [string][math]::Round(100 * [decimal]$price / [decimal]$weight, 0, [MidpointRounding]::AwayFromZero)
+            } else { '' }
+            UpdatedAt = $Now.ToString('o')
+        }
+    }
+    Write-CsvState -Path $Path -Rows @($records.Values | Sort-Object Brand)
 }
 
 function Save-MenuRecords {
@@ -411,6 +439,15 @@ function Save-MenuRecords {
     foreach ($row in $Rows) {
         $id = '{0}|{1}' -f $row.Brand, $row.Key
         $old = if ($records.ContainsKey($id)) { $records[$id] } else { $null }
+        if ($null -ne $old) {
+            # Creating an alert must not erase facts collected independently earlier.
+            $cachedColumns = @{ NewPrice='NewPrice'; NewPriceChannel='NewPriceChannel'; NewPriceSource='NewPriceSource'
+                NewWeight='NewWeightG'; RepPrice='RepresentativePrice'; RepPriceChannel='RepresentativePriceChannel'
+                RepPriceSource='RepresentativePriceSource'; RepWeight='RepresentativeWeightG' }
+            foreach ($column in $cachedColumns.Keys) {
+                if (-not $row.$column) { $row.$column = $old.($cachedColumns[$column]) }
+            }
+        }
         $newPrice = ConvertTo-PositiveNumber -Value $row.NewPrice -Unit price
         $repPrice = ConvertTo-PositiveNumber -Value $row.RepPrice -Unit price
         $newWeight = ConvertTo-PositiveNumber -Value $row.NewWeight -Unit weight
@@ -427,7 +464,7 @@ function Save-MenuRecords {
         $active = $id -in $ActiveIds
         $records[$id] = [pscustomobject]@{
             Brand = $row.Brand; Key = $row.Key; Name = $row.Name
-            RepresentativeMenu = @{McDonalds='빅맥';BurgerKing='와퍼';Lotteria='불고기버거'}[$row.Brand]
+            RepresentativeMenu = Get-RepresentativeMenuName -Brand $row.Brand
             ReleaseDate = $row.ReleaseDate
             InitialNotifiedAt = $row.InitialNotifiedAt
             Status = if ($active) { 'Pending' } else { 'Complete' }
@@ -957,7 +994,9 @@ function Invoke-PriceComparisonAlert {
         [hashtable]$NutritionHtmlByBrand = @{},
         [hashtable]$NutritionJsonByBrand = @{},
         [hashtable]$BlogItemsByMenu = @{},
-        [switch]$SkipExternalNutrition
+        [switch]$SkipExternalNutrition,
+        [switch]$CollectOnly,
+        [ValidateRange(1, 365)][int]$RecentDays = 45
     )
     if (-not $DoNotReadUserEnvironment -and [string]::IsNullOrWhiteSpace($TelegramBotToken)) {
         $TelegramBotToken = [Environment]::GetEnvironmentVariable('TELEGRAM_BOT_TOKEN', 'User')
@@ -974,10 +1013,10 @@ function Invoke-PriceComparisonAlert {
         throw 'Another new-menu alert process is already running.'
     }
     try {
-        Update-MenuNameState -StateDirectory $StateDirectory
+        if (-not $CollectOnly) { Update-MenuNameState -StateDirectory $StateDirectory }
         $pendingPath = Join-Path $StateDirectory 'pending-comparisons.csv'
         $rows = @(Import-CsvState -Path $pendingPath)
-        if ($rows.Count -eq 0) {
+        if ($rows.Count -eq 0 -and -not $CollectOnly) {
             return [pscustomobject]@{ Status = 'NoPendingComparisons'; Sent = $false; Message = '' }
         }
         $stateColumns = @('WeightShown','WeightCompared','PriceDifferenceCompared','UnitDifferenceCompared',
@@ -1002,6 +1041,69 @@ function Invoke-PriceComparisonAlert {
                 }
             }
         }
+        $recordPath = Join-Path $StateDirectory 'menu-records.csv'
+        $representativePath = Join-Path $StateDirectory 'representative-menus.csv'
+        $savedById = @{}
+        foreach ($saved in @(Import-CsvState -Path $recordPath)) {
+            $savedKey = if ($saved.Brand -eq 'Lotteria') { $saved.Key } else { ConvertTo-MenuKey $saved.Name }
+            $savedById['{0}|{1}' -f $saved.Brand, $savedKey] = $saved
+        }
+        $representativeIds = @{}
+        foreach ($brand in @('McDonalds', 'BurgerKing', 'Lotteria')) {
+            $rep = Get-RepresentativeItem -Items @($currentItems) -Brand $brand
+            if ($null -ne $rep) { $representativeIds['{0}|{1}' -f $brand, $rep.Key] = $true }
+        }
+        if ($CollectOnly) {
+            $pendingById = @{}
+            foreach ($row in $rows) { $pendingById['{0}|{1}' -f $row.Brand, $row.Key] = $row }
+            $rows = @($currentItems | Where-Object {
+                $id = '{0}|{1}' -f $_.Brand, $_.Key
+                $recent = if ($_.Brand -eq 'Lotteria') { $_.NewTag } else {
+                    $null -ne $_.ReleaseDate -and $_.ReleaseDate.Date -ge $Now.Date.AddDays(-$RecentDays) -and
+                        $_.ReleaseDate.Date -le $Now.Date.AddDays(7)
+                }
+                $active = $null -eq $_.EndDate -or $_.EndDate.Date -ge $Now.Date
+                $isLarge = $_.Brand -eq 'BurgerKing' -and $_.Name -match '\(\s*L\s*\)'
+                -not $isLarge -and ($representativeIds.ContainsKey($id) -or
+                    ($active -and ($recent -or $pendingById.ContainsKey($id))))
+            } | ForEach-Object {
+                $id = '{0}|{1}' -f $_.Brand, $_.Key
+                $pending = if ($pendingById.ContainsKey($id)) { $pendingById[$id] } else { $null }
+                $row = [pscustomobject]@{
+                    Brand=$_.Brand; Key=$_.Key; Name=$_.Name
+                    ReleaseDate=if ($null -ne $_.ReleaseDate) { $_.ReleaseDate.ToString('o') } else { '' }
+                    InitialNotifiedAt=if ($null -ne $pending) { $pending.InitialNotifiedAt }
+                        elseif ($savedById.ContainsKey($id)) { $savedById[$id].InitialNotifiedAt } else { '' }
+                    PriceCompared=''; UnitCompared=''
+                }
+                foreach ($column in $stateColumns) {
+                    $row | Add-Member -NotePropertyName $column -NotePropertyValue ''
+                }
+                $row
+            })
+        }
+        # Collection and notification share cached facts, but never notification flags.
+        $cacheColumns = @{ NewPrice='NewPrice'; NewPriceChannel='NewPriceChannel'; NewPriceSource='NewPriceSource'
+            NewWeight='NewWeightG'; RepPrice='RepresentativePrice'; RepPriceChannel='RepresentativePriceChannel'
+            RepPriceSource='RepresentativePriceSource'; RepWeight='RepresentativeWeightG' }
+        foreach ($row in $rows) {
+            $id = '{0}|{1}' -f $row.Brand, $row.Key
+            if (-not $savedById.ContainsKey($id)) { continue }
+            $saved = $savedById[$id]
+            foreach ($column in $cacheColumns.Keys) {
+                if (-not $row.$column) { $row.$column = $saved.($cacheColumns[$column]) }
+            }
+        }
+        foreach ($saved in @(Import-CsvState -Path $representativePath)) {
+            $rep = Get-RepresentativeItem -Items @($currentItems) -Brand $saved.Brand
+            if ($null -eq $rep) { continue }
+            if ($null -eq $rep.Price) {
+                $rep.Price = ConvertTo-PositiveNumber $saved.Price -Unit price
+                $rep.PriceChannel = $saved.PriceChannel
+                $rep | Add-Member -NotePropertyName PriceSource -NotePropertyValue $saved.PriceSource -Force
+            }
+            if ($null -eq $rep.Weight) { $rep.Weight = ConvertTo-PositiveNumber $saved.WeightG -Unit weight }
+        }
         foreach ($row in $rows) {
             $candidate = @($currentItems | Where-Object {
                 $_.Brand -eq $row.Brand -and $_.Key -eq $row.Key
@@ -1024,6 +1126,7 @@ function Invoke-PriceComparisonAlert {
                 if ($null -eq $representative.Price -and $row.RepPrice) {
                     $representative.Price = ConvertTo-PositiveNumber -Value $row.RepPrice -Unit price
                     $representative.PriceChannel = $row.RepPriceChannel
+                    $representative | Add-Member -NotePropertyName PriceSource -NotePropertyValue $row.RepPriceSource -Force
                 }
                 if ($null -eq $representative.Weight -and $row.RepWeight) {
                     $representative.Weight = ConvertTo-PositiveNumber -Value $row.RepWeight -Unit weight
@@ -1032,7 +1135,7 @@ function Invoke-PriceComparisonAlert {
         }
         $due = @($rows | Where-Object {
             $candidate = $_
-            $Now -ge [datetime]$candidate.InitialNotifiedAt -and
+            ($CollectOnly -or $Now -ge [datetime]$candidate.InitialNotifiedAt) -and
                 @($currentItems | Where-Object {
                     $_.Brand -eq $candidate.Brand -and $_.Key -eq $candidate.Key
                 }).Count -gt 0
@@ -1046,7 +1149,10 @@ function Invoke-PriceComparisonAlert {
             $attempts = @(Import-CsvState -Path $attemptPath)
             $attempted = @{}
             foreach ($attempt in $attempts) {
-                if ($attempt.Date -eq $Now.ToString('yyyy-MM-dd')) {
+                if ($null -eq $attempt.PSObject.Properties['ResultLimit']) {
+                    $attempt | Add-Member -NotePropertyName ResultLimit -NotePropertyValue '10'
+                }
+                if ($attempt.Date -eq $Now.ToString('yyyy-MM-dd') -and $attempt.ResultLimit -eq '100') {
                     $attempted['{0}|{1}' -f $attempt.Brand, $attempt.MenuName] = $true
                 }
             }
@@ -1055,18 +1161,15 @@ function Invoke-PriceComparisonAlert {
                 foreach ($item in @($currentItems | Where-Object {
                     $_.Brand -eq $pending.Brand -and $_.Key -eq $pending.Key
                 })) { $targets.Add($item) }
-                $representativeName = @{
-                    McDonalds='빅맥'; BurgerKing='와퍼'; Lotteria='리아 불고기'
-                }[$pending.Brand]
-                foreach ($item in @($currentItems | Where-Object {
-                    $_.Brand -eq $pending.Brand -and $_.Name -eq $representativeName
-                } | Select-Object -First 1)) { $targets.Add($item) }
+                $rep = Get-RepresentativeItem -Items @($currentItems) -Brand $pending.Brand
+                if ($null -ne $rep) { $targets.Add($rep) }
             }
             foreach ($item in $targets) {
                 if ($null -ne $item.Price) { continue }
-                if ($item.Name -in @('빅맥', '와퍼', '리아 불고기')) {
+                if (-not $CollectOnly -and $representativeIds.ContainsKey(('{0}|{1}' -f $item.Brand, $item.Key))) {
                     $hasCandidatePrice = @($targets | Where-Object {
-                        $_.Brand -eq $item.Brand -and $_.Name -notin @('빅맥', '와퍼', '리아 불고기') -and
+                        $_.Brand -eq $item.Brand -and
+                            -not $representativeIds.ContainsKey(('{0}|{1}' -f $_.Brand, $_.Key)) -and
                             $null -ne $_.Price
                     }).Count -gt 0
                     if (-not $hasCandidatePrice) { continue }
@@ -1074,9 +1177,6 @@ function Invoke-PriceComparisonAlert {
                 $id = '{0}|{1}' -f $item.Brand, $item.Name
                 if ($attempted.ContainsKey($id)) { continue }
                 $attempted[$id] = $true
-                $attempts += [pscustomobject]@{
-                    Date=$Now.ToString('yyyy-MM-dd'); Brand=$item.Brand; MenuName=$item.Name
-                }
                 try {
                     $found = if ($BlogItemsByMenu.ContainsKey($item.Name)) {
                         Get-NaverSinglePrice -Items @($BlogItemsByMenu[$item.Name]) -MenuName $item.Name
@@ -1084,6 +1184,10 @@ function Invoke-PriceComparisonAlert {
                         Search-NaverBlogSinglePrice -MenuName $item.Name `
                             -ClientId $credentials.Id -ClientSecret $credentials.Secret
                     } else { $null }
+                    # A connection failure is not a search miss: allow another run today.
+                    $attempts += [pscustomobject]@{
+                        Date=$Now.ToString('yyyy-MM-dd'); Brand=$item.Brand; MenuName=$item.Name; ResultLimit='100'
+                    }
                     if ($null -ne $found) {
                         $item.Price = $found.Price
                         $item.PriceChannel = $found.Channel
@@ -1152,6 +1256,21 @@ function Invoke-PriceComparisonAlert {
                 $details[$key] = $existing + @($weightDetails[$key])
             }
         }
+        Save-RepresentativeRecords -Path $representativePath -Items @($currentItems) -Now $Now
+        if ($CollectOnly) {
+            $newRows = @($rows | Where-Object {
+                -not $representativeIds.ContainsKey(('{0}|{1}' -f $_.Brand, $_.Key))
+            })
+            $incomplete = @($newRows | Where-Object {
+                -not ($_.NewPrice -and $_.NewWeight -and $_.RepPrice -and $_.RepWeight)
+            } | ForEach-Object { '{0}|{1}' -f $_.Brand, $_.Key })
+            Save-MenuRecords -Path $recordPath -Rows $newRows -Now $Now -ActiveIds $incomplete
+            return [pscustomobject]@{
+                Status='Collected'; Sent=$false; Message=''
+                NewMenuCount=$newRows.Count; RepresentativeCount=$representativeIds.Count
+                MenuRecordsCsv=$recordPath; RepresentativeCsv=$representativePath
+            }
+        }
         Write-CsvState -Path $pendingPath -Rows $rows
         Save-MenuRecords -Path (Join-Path $StateDirectory 'menu-records.csv') `
             -Rows $rows -Now $Now -ActiveIds @($rows | ForEach-Object { '{0}|{1}' -f $_.Brand, $_.Key })
@@ -1163,13 +1282,13 @@ function Invoke-PriceComparisonAlert {
                 $line = [string]$_
                 ($line.StartsWith('가격') -and
                     ($row.PriceCompared -ne 'Y' -or
-                        ($line.Contains('대표 메뉴') -and $row.PriceDifferenceCompared -ne 'Y'))) -or
+                        ($line.Contains(' 대비 ') -and $row.PriceDifferenceCompared -ne 'Y'))) -or
                 ($line.StartsWith('100g당') -and
                     ($row.UnitCompared -ne 'Y' -or
-                        ($line.Contains('대표 메뉴') -and $row.UnitDifferenceCompared -ne 'Y'))) -or
+                        ($line.Contains(' 대비 ') -and $row.UnitDifferenceCompared -ne 'Y'))) -or
                 ($line.StartsWith('중량') -and
                     ($row.WeightShown -ne 'Y' -or
-                        ($line.Contains('대표 메뉴') -and $row.WeightCompared -ne 'Y')))
+                        ($line.Contains(' 대비 ') -and $row.WeightCompared -ne 'Y')))
             })
             $newDetails[$key].Count -gt 0
         })

@@ -75,7 +75,7 @@ if (-not [string]::IsNullOrWhiteSpace($LiveMenuName)) {
         '검색 요약문에서 추출한 값이며 현재 매장 판매가를 보증하지 않음'
         "실행 시각: $checkedAt"
         ('검색어: {0}' -f (Get-NaverBlogPriceQuery -MenuName $LiveMenuName))
-        '탐색 범위: 첫 페이지 최대 10건'
+        '탐색 범위: 상위 최대 100건'
     )
     if ($null -eq $livePrice) {
         $liveLines += '단품 가격: 확인되지 않음'

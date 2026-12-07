@@ -20,7 +20,7 @@ function Get-NaverSinglePrice {
     $counts = @{}
     $sources = @{}
     $channels = @{}
-    foreach ($item in @($Items | Select-Object -First 10)) {
+    foreach ($item in @($Items | Select-Object -First 100)) {
         $title = [Net.WebUtility]::HtmlDecode(([string]$item.title -replace '<[^>]+>', ''))
         $description = [Net.WebUtility]::HtmlDecode(([string]$item.description -replace '<[^>]+>', ''))
         $text = "$title $description" -replace '\s+', ' '
@@ -86,7 +86,7 @@ function Search-NaverBlogSinglePrice {
     param([Parameter(Mandatory)][string]$MenuName, [Parameter(Mandatory)][string]$ClientId,
         [Parameter(Mandatory)][string]$ClientSecret)
     $query = Get-NaverBlogPriceQuery -MenuName $MenuName
-    $uri = 'https://naverapihub.apigw.ntruss.com/search/v1/blog?query={0}&display=10&start=1&sort=sim' -f
+    $uri = 'https://naverapihub.apigw.ntruss.com/search/v1/blog?query={0}&display=100&start=1&sort=sim' -f
         [uri]::EscapeDataString($query)
     $response = Invoke-RestMethod -Uri $uri -Method Get -TimeoutSec 10 -ErrorAction Stop -Headers @{
         'X-NCP-APIGW-API-KEY-ID' = $ClientId

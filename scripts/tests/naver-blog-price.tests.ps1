@@ -34,4 +34,24 @@ Assert-Equal 7400 (Get-NaverSinglePrice -Items $whopper -MenuName '와퍼').Pric
 $eleven = @((1..10 | ForEach-Object { New-Result '빅아치버거' '단품 가격 8,900원' })) +
     @((New-Result '빅아치버거' '단품 가격 9,900원'))
 Assert-Equal 10 (Get-NaverSinglePrice -Items $eleven -MenuName '빅아치').Count
+
+# A price missing from the first ten summaries can be found deeper in the result set.
+$deeper = @((1..99 | ForEach-Object { New-Result '빅아치버거 후기' '맛과 구성 소개' })) +
+    @((New-Result '빅아치버거' '단품 가격 8,900원')) +
+    @((New-Result '빅아치버거' '단품 가격 9,900원'))
+$found = Get-NaverSinglePrice -Items $deeper -MenuName '빅아치'
+Assert-Equal 8900 $found.Price
+Assert-Equal 1 $found.Count
+
+# Verify the actual API request and processing both use 100 results, without live credentials.
+$module = Get-Module NaverBlogPrice
+& $module {
+    function script:Invoke-RestMethod {
+        param($Uri, $Method, $TimeoutSec, $ErrorAction, $Headers)
+        if ($Uri -notmatch 'display=100&start=1&sort=sim') { throw "Unexpected search scope: $Uri" }
+        @{items=@((1..99 | ForEach-Object { [pscustomobject]@{title='빅아치버거';description='맛 소개';link='https://example.com/other'} })) +
+            @([pscustomobject]@{title='빅아치버거';description='단품 가격 8,900원';link='https://example.com/price'})}
+    }
+}
+Assert-Equal 8900 (Search-NaverBlogSinglePrice -MenuName '빅아치' -ClientId 'test' -ClientSecret 'test').Price
 Write-Output 'All Naver blog price tests passed.'

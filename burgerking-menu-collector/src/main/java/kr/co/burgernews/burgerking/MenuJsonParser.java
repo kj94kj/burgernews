@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
 
 public final class MenuJsonParser {
     private final ObjectMapper objectMapper;
@@ -33,8 +35,27 @@ public final class MenuJsonParser {
             throw new MenuCollectionException("응답에 body.allMenuList 배열이 없습니다." + suffix);
         }
 
+        // A side/drink can also appear in recommendations. Exclude its identity
+        // across all categories, rather than only skipping its category row.
+        MenuNameNormalizer normalizer = new MenuNameNormalizer();
+        Set<String> excludedCodes = new HashSet<>();
+        Set<String> excludedNames = new HashSet<>();
+        for (JsonNode category : allMenuList) {
+            if (!isExcludedCategory(category) || !category.path("menuInfo").isArray()) {
+                continue;
+            }
+            for (JsonNode menu : category.path("menuInfo")) {
+                String code = text(menu, "menuCd");
+                String name = normalizer.key(text(menu, "menuNm"));
+                if (!code.isBlank()) excludedCodes.add(code);
+                if (!name.isBlank()) excludedNames.add(name);
+            }
+        }
         List<RawMenuItem> menus = new ArrayList<>();
         for (JsonNode category : allMenuList) {
+            if (isExcludedCategory(category)) {
+                continue;
+            }
             JsonNode menuInfo = category.path("menuInfo");
             if (!menuInfo.isArray()) {
                 continue;
@@ -45,6 +66,9 @@ public final class MenuJsonParser {
                 if (menuCode.isBlank() || menuName.isBlank()) {
                     continue;
                 }
+                if (excludedCodes.contains(menuCode) || excludedNames.contains(normalizer.key(menuName))) {
+                    continue;
+                }
                 menus.add(new RawMenuItem(
                         menuCode,
                         menuName,
@@ -53,6 +77,14 @@ public final class MenuJsonParser {
             }
         }
         return menus;
+    }
+
+    private boolean isExcludedCategory(JsonNode category) {
+        String code = text(category, "menuCategoryCd");
+        String name = text(category, "menuCategoryNm").replaceAll("\\s+", "")
+                .replace("&amp;", "&").replace("＆", "&");
+        return Set.of("K200016", "K200010", "K200020").contains(code)
+                || Set.of("올데이스낵&올데이킹", "사이드", "음료&디저트").contains(name);
     }
 
     private boolean hasNewTag(JsonNode flags) {

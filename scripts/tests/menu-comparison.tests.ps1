@@ -27,6 +27,9 @@ $details = Get-ComparisonDetails -PendingItems $pending -CurrentItems @($referen
     -NutritionHtmlByBrand @{Lotteria=$nutrition} -SkipExternalNutrition
 $text = $details['Lotteria|new'] -join "`n"
 Assert-Contains $text '+1,100원, +22.0%'
+Assert-Contains $text '리아 불고기 5,000원 대비'
+Assert-Contains $text '리아 불고기 200g 대비'
+Assert-Contains $text '리아 불고기 2,500원 대비'
 Assert-Contains $text '+20g, +10.0%'
 Assert-Contains $text '100g당 2,773원'
 Assert-Contains $text '+10.9%'
@@ -72,6 +75,7 @@ $details = Get-ComparisonDetails -PendingItems $mcdPending -CurrentItems @($mcdR
 $text = $details['McDonalds|new'] -join "`n"
 Assert-Contains $text '+20g, +10.0%'
 Assert-Contains $text '가격 6,100원'
+Assert-Contains $text '빅맥 200g 대비'
 Assert-Equal $false ($text.Contains('대비 +1,100원'))
 
 # An unlabelled search price can be shown without implying a matching sales channel.
@@ -112,6 +116,7 @@ $details = Get-ComparisonDetails -PendingItems $bkPending -CurrentItems @($bkRef
     -NutritionJsonByBrand @{BurgerKing=$burgerKingNutrition} -SkipExternalNutrition
 $text = $details['BurgerKing|new'] -join "`n"
 Assert-Contains $text '중량 320g'
+Assert-Contains $text '와퍼 286g 대비'
 Assert-Contains $text '+34g, +11.9%'
 Assert-Equal $false ($text.Contains('가격'))
 $bkNew.Weight = $null

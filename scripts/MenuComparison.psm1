@@ -1,10 +1,15 @@
 ﻿Set-StrictMode -Version Latest
 
-# Representative names are deliberately fixed. Lotteria now lists 불고기버거 as 리아 불고기.
+# Shared representative names for lookup, storage, and user-facing comparisons.
 $script:Representatives = @{
     McDonalds = '빅맥'
     BurgerKing = '와퍼'
-    Lotteria = '불고기버거'
+    Lotteria = '리아 불고기'
+}
+
+function Get-RepresentativeMenuName {
+    param([ValidateSet('McDonalds', 'BurgerKing', 'Lotteria')][string]$Brand)
+    return $script:Representatives[$Brand]
 }
 $script:NutritionUrls = @{
     McDonalds = 'https://www.mcdonalds.co.kr/kor/menu/information/nutrition'
@@ -100,7 +105,7 @@ function Get-ComparisonDetails {
         $brandPending = @($PendingItems | Where-Object Brand -eq $brand)
         if ($brandPending.Count -eq 0) { continue }
         $brandCurrent = @($CurrentItems | Where-Object Brand -eq $brand)
-        $referenceName = $script:Representatives[$brand]
+        $referenceName = Get-RepresentativeMenuName -Brand $brand
         $reference = @($brandCurrent | Where-Object {
             (ConvertTo-ComparisonName $_.Name) -eq (ConvertTo-ComparisonName $referenceName)
         } | Select-Object -First 1)
@@ -169,7 +174,7 @@ function Get-ComparisonDetails {
                 if ($null -ne $repPrice) {
                     $difference = $itemPrice - $repPrice
                     $percent = [math]::Round(100 * $difference / $repPrice, 1, [MidpointRounding]::AwayFromZero)
-                    $line += ' (대표 메뉴 {0:N0}원 대비 {1:+#,0;-#,0;0}원, {2:+0.0;-0.0;0.0}%)' -f $repPrice, $difference, $percent
+                    $line += ' ({3} {0:N0}원 대비 {1:+#,0;-#,0;0}원, {2:+0.0;-0.0;0.0}%)' -f $repPrice, $difference, $percent, $referenceName
                 }
                 $lines.Add($line)
             }
@@ -178,7 +183,7 @@ function Get-ComparisonDetails {
                 if ($null -ne $repWeight) {
                     $difference = $itemWeight - $repWeight
                     $percent = [math]::Round(100 * $difference / $repWeight, 1, [MidpointRounding]::AwayFromZero)
-                    $line += ' (대표 메뉴 {0:0.##}g 대비 {1:+0.##;-0.##;0}g, {2:+0.0;-0.0;0.0}%)' -f $repWeight, $difference, $percent
+                    $line += ' ({3} {0:0.##}g 대비 {1:+0.##;-0.##;0}g, {2:+0.0;-0.0;0.0}%)' -f $repWeight, $difference, $percent, $referenceName
                 }
                 $lines.Add($line)
             }
@@ -188,8 +193,8 @@ function Get-ComparisonDetails {
                 if ($null -ne $repPrice -and $null -ne $repWeight) {
                     $repUnitPrice = 100 * $repPrice / $repWeight
                     $percent = [math]::Round(100 * ($unitPrice - $repUnitPrice) / $repUnitPrice, 1, [MidpointRounding]::AwayFromZero)
-                    $line += ' (대표 메뉴 {0:N0}원 대비 {1:+0.0;-0.0;0.0}%)' -f `
-                        ([math]::Round($repUnitPrice, 0, [MidpointRounding]::AwayFromZero)), $percent
+                    $line += ' ({2} {0:N0}원 대비 {1:+0.0;-0.0;0.0}%)' -f `
+                        ([math]::Round($repUnitPrice, 0, [MidpointRounding]::AwayFromZero)), $percent, $referenceName
                 }
                 $lines.Add($line)
             }
@@ -199,4 +204,4 @@ function Get-ComparisonDetails {
     return $details
 }
 
-Export-ModuleMember -Function Get-ComparisonDetails, Get-NutritionWeights, Get-BurgerKingWeights, ConvertTo-PositiveNumber
+Export-ModuleMember -Function Get-ComparisonDetails, Get-NutritionWeights, Get-BurgerKingWeights, ConvertTo-PositiveNumber, Get-RepresentativeMenuName
