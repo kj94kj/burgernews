@@ -1,0 +1,53 @@
+{
+  "newMenu": {
+    "Brand": "BurgerKing",
+    "Key": "해장와퍼",
+    "Name": "해장 와퍼",
+    "RepresentativeMenu": "와퍼",
+    "ReleaseDate": "2026-12-04T00:00:00.0000000",
+    "InitialNotifiedAt": "2026-12-08T05:43:48.4014613+09:00",
+    "Status": "Complete",
+    "UpdatedAt": "2026-12-08T07:04:35.6732514+09:00",
+    "CompletedAt": "2026-12-08T06:04:15.9363042+09:00",
+    "NewPrice": "11900",
+    "NewPriceChannel": "unknown",
+    "NewPriceSource": "https://blog.naver.com/melon_cool/224507110844",
+    "NewWeightG": "382",
+    "RepresentativePrice": "7400",
+    "RepresentativePriceChannel": "unknown",
+    "RepresentativePriceSource": "https://blog.naver.com/dygksqhdk1234/224498798652",
+    "RepresentativeWeightG": "286",
+    "PriceDifference": "",
+    "PriceChangePercent": "",
+    "WeightDifferenceG": "96",
+    "WeightChangePercent": "33.6",
+    "NewPricePer100g": "3115",
+    "RepresentativePricePer100g": "2587",
+    "UnitPriceChangePercent": "",
+    "description": "숙취를 꽉 눌러주는 묵직한 한 입",
+    "imageUrl": "https://mob-prd.burgerking.co.kr/images/menu/web/main/2026/12/04/cefa6f26-5500-491d-8ba3-4c8dcf0e18ca.png"
+  },
+  "representative": {
+    "Brand": "BurgerKing",
+    "Key": "와퍼",
+    "Name": "와퍼",
+    "Price": "7400",
+    "PriceChannel": "unknown",
+    "PriceSource": "https://blog.naver.com/dygksqhdk1234/224498798652",
+    "WeightG": "286",
+    "PricePer100g": "2587",
+    "UpdatedAt": "2026-12-08T07:04:35.6732514+09:00",
+    "description": "단품",
+    "imageUrl": "https://mob-prd.burgerking.co.kr/images/menu/web/main/2025/01/06/ff0da2b6-ec36-4f37-ad92-c39eeb0eeec3.png"
+  },
+  "content": {
+    "Brand": "BurgerKing",
+    "Key": "해장와퍼",
+    "Name": "해장 와퍼",
+    "Role": "New",
+    "description": "숙취를 꽉 눌러주는 묵직한 한 입",
+    "imageUrl": "https://mob-prd.burgerking.co.kr/images/menu/web/main/2026/12/04/cefa6f26-5500-491d-8ba3-4c8dcf0e18ca.png",
+    "ContentStatus": "Complete",
+    "UpdatedAt": "2026-12-08T08:19:58.2614382+09:00"
+  }
+}
