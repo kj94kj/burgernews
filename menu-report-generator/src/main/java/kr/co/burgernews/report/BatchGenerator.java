@@ -62,6 +62,13 @@ final class BatchGenerator {
                 document.put("attemptedAt", now());
                 published = output.resolve(data.path("brand").asText()).resolve(fileId);
                 writeJson(attempt.resolve("input.json"), data);
+                var missing = new java.util.ArrayList<String>();
+                for (String section : java.util.List.of("newMenu", "representative")) {
+                    for (String field : java.util.List.of("priceWon", "weightG")) {
+                        if (!data.path(section).path(field).isNumber()) missing.add(section + "." + field);
+                    }
+                }
+                if (!missing.isEmpty()) throw new WaitingForData(String.join(", ", missing));
                 ReportClient.ImageAsset image = null;
                 String url = data.path("newMenu").path("officialImageUrl").asText();
                 if (!url.isBlank()) {
@@ -110,6 +117,9 @@ final class BatchGenerator {
                     }
                     System.out.println(document.path("reportText").asText(""));
                 }
+            } catch (WaitingForData e) {
+                document.put("status", "waiting_for_data");
+                document.put("waitingReason", "Missing price/weight: " + e.getMessage());
             } catch (Exception e) {
                 document.put("status", "failed");
                 document.put("errorType", e.getClass().getSimpleName());
@@ -132,26 +142,56 @@ final class BatchGenerator {
                 row.put("publishedReport", portable(output.relativize(published.resolve("report.json"))));
             }
             if (document.has("error")) row.set("error", document.get("error"));
+            if (document.has("waitingReason")) row.set("waitingReason", document.get("waitingReason"));
             row.put("apiCallsAttempted", metrics.path("apiCallsAttempted").asInt());
             apiCalls += metrics.path("apiCallsAttempted").asInt();
             Files.writeString(runDirectory.resolve("results.jsonl"), JSON.writeValueAsString(row) + "\n",
                     StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
             System.out.println(row.path("status").asText() + " " + identity);
+            if (document.has("error")) System.out.println("  " + document.path("error").asText());
         }
         summary.put("finishedAt", now());
         summary.put("menuCount", results.size());
         summary.put("apiCallsAttempted", apiCalls);
         ObjectNode counts = summary.putObject("counts");
-        for (String status : Set.of("prepared", "success", "skipped", "failed", "needs_review")) {
+        for (String status : Set.of("prepared", "success", "skipped", "failed", "needs_review", "waiting_for_data")) {
             int count = 0;
             for (JsonNode row : results) if (status.equals(row.path("status").asText())) count++;
             counts.put(status, count);
         }
         writeJson(runDirectory.resolve("summary.json"), summary);
-        if (!dryRun) writeJson(output.resolve("index.json"), summary);
+        if (!dryRun) updateIndex(output.resolve("index.json"), summary);
         System.out.println("Results: " + runDirectory.resolve("summary.json"));
         System.out.println("Counts: " + counts + "; OpenAI API calls: " + apiCalls);
         return summary;
+    }
+
+    private static final class WaitingForData extends Exception {
+        WaitingForData(String fields) { super(fields); }
+    }
+
+    private static void updateIndex(Path path, ObjectNode summary) throws IOException {
+        ObjectNode index = summary.deepCopy();
+        var combined = JSON.createArrayNode();
+        var updated = new HashSet<String>();
+        for (JsonNode row : summary.path("results")) updated.add(row.path("menuKey").asText());
+        if (Files.isRegularFile(path)) {
+            JsonNode previous = JSON.readTree(Files.readString(path, StandardCharsets.UTF_8));
+            for (JsonNode row : previous.path("results")) {
+                if (!updated.contains(row.path("menuKey").asText())) combined.add(row);
+            }
+        }
+        combined.addAll((com.fasterxml.jackson.databind.node.ArrayNode) summary.path("results"));
+        index.set("results", combined);
+        index.put("menuCount", combined.size());
+        index.set("lastRun", summary.deepCopy());
+        ObjectNode counts = index.putObject("counts");
+        for (String status : Set.of("prepared", "success", "skipped", "failed", "needs_review", "waiting_for_data")) {
+            int count = 0;
+            for (JsonNode row : combined) if (status.equals(row.path("status").asText())) count++;
+            counts.put(status, count);
+        }
+        writeJson(path, index);
     }
 
     static String fingerprint(JsonNode data, String prompt, String imageHash) {

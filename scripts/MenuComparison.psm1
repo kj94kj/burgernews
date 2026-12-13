@@ -12,9 +12,9 @@ function Get-RepresentativeMenuName {
     return $script:Representatives[$Brand]
 }
 $script:NutritionUrls = @{
-    McDonalds = 'https://www.mcdonalds.co.kr/kor/menu/information/nutrition'
     Lotteria = 'https://www.lotteeatz.com/upload/etc/ria/items.html'
 }
+$script:McDonaldsNutritionUrl = 'https://www.mcdonalds.co.kr/api/v1/kor/product/nutrition'
 $script:BurgerKingNutritionUrl = 'https://www.burgerking.co.kr/burgerking/BKR0347.json'
 
 function ConvertTo-ComparisonName {
@@ -63,6 +63,44 @@ function Get-NutritionWeights {
         $name = ConvertTo-ComparisonName $cells[$nameIndex]
         $weight = ConvertTo-PositiveNumber -Value $cells[$weightIndex].Trim() -Unit weight
         if ($name -and $null -ne $weight) { $weights[$name] = $weight }
+    }
+    return $weights
+}
+
+function Get-McDonaldsWeights {
+    param([Parameter(Mandatory = $true)][string]$Json)
+    $response = $Json | ConvertFrom-Json
+    if ($null -eq $response -or -not $response.PSObject.Properties['resultCode'] -or
+        $response.resultCode -ne 100 -or -not $response.PSObject.Properties['resultObject'] -or
+        $null -eq $response.resultObject -or -not $response.resultObject.PSObject.Properties['list'] -or
+        $response.resultObject.list -isnot [array]) {
+        throw 'McDonalds nutrition response must contain resultCode=100 and resultObject.list.'
+    }
+    if ($response.resultObject.PSObject.Properties['totalCount'] -and
+        $response.resultObject.totalCount -gt $response.resultObject.list.Count) {
+        throw 'McDonalds nutrition response is incomplete: totalCount exceeds list length.'
+    }
+    $weights = @{}
+    $ambiguous = @{}
+    foreach ($row in $response.resultObject.list) {
+        # Exact category matching is required: never use sets, Happy Meals, or morning items.
+        if ($null -eq $row -or -not $row.PSObject.Properties['menuGroup'] -or
+            $row.menuGroup -cne '버거' -or -not $row.PSObject.Properties['menuName'] -or
+            -not $row.PSObject.Properties['nutritionFacts']) { continue }
+        $name = ConvertTo-ComparisonName ([string]$row.menuName)
+        if (-not $name -or $ambiguous.ContainsKey($name)) { continue }
+        $matches = [regex]::Matches([string]$row.nutritionFacts,
+            '(?:^|,)\s*중량\s*;\s*([\d]+(?:\.\d+)?)\s*g\s*(?=,|$)')
+        if ($matches.Count -ne 1) { continue }
+        $weight = ConvertTo-PositiveNumber -Value $matches[0].Groups[1].Value -Unit weight
+        if ($null -eq $weight) { continue }
+        if ($weights.ContainsKey($name) -and $weights[$name] -ne $weight) {
+            $weights.Remove($name)
+            $ambiguous[$name] = $true
+            Write-Warning "Conflicting McDonalds burger weights: $name"
+        } else {
+            $weights[$name] = $weight
+        }
     }
     return $weights
 }
@@ -121,7 +159,21 @@ function Get-ComparisonDetails {
         if ($reference.Count -gt 0 -and $null -eq $reference[0].Weight) {
             $needsWeightLookup = $true
         }
-        if ($needsWeightLookup -and $brand -eq 'BurgerKing' -and $NutritionJsonByBrand.ContainsKey($brand)) {
+        if ($needsWeightLookup -and $brand -eq 'McDonalds') {
+            if ($NutritionJsonByBrand.ContainsKey($brand)) {
+                $weights = Get-McDonaldsWeights -Json $NutritionJsonByBrand[$brand]
+            } elseif (-not $SkipExternalNutrition) {
+                try {
+                    $response = Invoke-WebRequest -Uri $script:McDonaldsNutritionUrl -UseBasicParsing `
+                        -Headers @{ Accept='application/json'; Referer='https://www.mcdonalds.co.kr/kor/menu/information/nutrition' } `
+                        -TimeoutSec 8 -ErrorAction Stop
+                    $weights = Get-McDonaldsWeights -Json $response.Content
+                    if ($weights.Count -eq 0) { throw 'No valid burger weights in McDonalds nutrition response.' }
+                } catch {
+                    Write-Warning "Official nutrition data unavailable for $brand`: $($_.Exception.Message)"
+                }
+            }
+        } elseif ($needsWeightLookup -and $brand -eq 'BurgerKing' -and $NutritionJsonByBrand.ContainsKey($brand)) {
             $weights = Get-BurgerKingWeights -Json $NutritionJsonByBrand[$brand]
         } elseif ($needsWeightLookup -and $brand -eq 'BurgerKing' -and -not $SkipExternalNutrition) {
             try {
@@ -204,4 +256,4 @@ function Get-ComparisonDetails {
     return $details
 }
 
-Export-ModuleMember -Function Get-ComparisonDetails, Get-NutritionWeights, Get-BurgerKingWeights, ConvertTo-PositiveNumber, Get-RepresentativeMenuName
+Export-ModuleMember -Function Get-ComparisonDetails, Get-NutritionWeights, Get-McDonaldsWeights, Get-BurgerKingWeights, ConvertTo-PositiveNumber, Get-RepresentativeMenuName

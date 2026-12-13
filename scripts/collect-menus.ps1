@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [ValidateSet('All', 'McDonalds', 'BurgerKing', 'Lotteria')]
     [string]$Collector = 'All',
@@ -292,6 +292,24 @@ try {
 
     if (-not $DisableNewMenuAlert -and $successfulMenuOutputs.Count -gt 0) {
         try {
+            # Missing prices/weights are retried independently of notification queues for every brand.
+            try {
+                $comparisonArguments = @{
+                    CollectOnly=$true; DoNotReadUserEnvironment=$true
+                    StateDirectory=$AlertStateDirectory; RecentDays=$NewMenuRecentDays
+                }
+                foreach ($brand in $successfulMenuOutputs.Keys) {
+                    $comparisonArguments[($brand + 'Csv')] = $successfulMenuOutputs[$brand]
+                }
+                Write-RunLog 'Collecting comparisons independently of pending alerts.'
+                $comparisonResult = Invoke-PriceComparisonAlert @comparisonArguments
+                Write-RunLog ("Comparison collection status: {0}" -f $comparisonResult.Status)
+            }
+            catch {
+                $message = "Comparison collection failed: $($_.Exception.Message)"
+                $failures.Add($message)
+                Write-RunLog -Level ERROR -Message $message
+            }
             $priceArguments = @{ StateDirectory = $AlertStateDirectory }
             if ($successfulMenuOutputs.ContainsKey('McDonalds')) {
                 $priceArguments.McDonaldsCsv = $successfulMenuOutputs.McDonalds
@@ -308,6 +326,20 @@ try {
         }
         catch {
             $message = "Price comparison alert failed: $($_.Exception.Message)"
+            $failures.Add($message)
+            Write-RunLog -Level ERROR -Message $message
+        }
+    }
+
+    if (-not $DisableNewMenuAlert -and $successfulMenuOutputs.Count -gt 0) {
+        try {
+            Write-RunLog 'Generating reports for collected menus with complete prices and weights.'
+            $reportOutput = @(& (Join-Path $PSScriptRoot 'generate-new-menu-reports.ps1') `
+                -SkipBuild -StateDirectory $AlertStateDirectory -Brand @($successfulMenuOutputs.Keys))
+            Write-CollectorOutput -Lines $reportOutput
+        }
+        catch {
+            $message = "Menu report generation failed: $($_.Exception.Message)"
             $failures.Add($message)
             Write-RunLog -Level ERROR -Message $message
         }

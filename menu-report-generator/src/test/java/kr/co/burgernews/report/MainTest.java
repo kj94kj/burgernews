@@ -9,6 +9,20 @@ import java.util.Base64;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MainTest {
+    @Test void authenticationFailureExplainsExpiredKeyWithoutEchoingServerSecrets() throws Exception {
+        var json = new ObjectMapper();
+        var expired = json.readTree("{\"error\":{\"code\":\"expired_secret_key\",\"message\":\"sk-test-private\"}}");
+        String description = OpenAiReportClient.errorDescription(401, expired);
+        assertTrue(description.contains("expired_secret_key"));
+        assertTrue(description.contains("Replace OPENAI_API_KEY"));
+        assertFalse(description.contains("sk-test-private"));
+        var unknown = json.readTree("{\"error\":{\"code\":\"unsafe\\ncode\",\"message\":\"sk-test-private\"}}");
+        String generic = OpenAiReportClient.errorDescription(401, unknown);
+        assertTrue(generic.contains("Authentication failed"));
+        assertFalse(generic.contains("unsafe"));
+        assertFalse(generic.contains("sk-test-private"));
+    }
+
     @Test
     void requestContainsSeparateImageContentWithExactEncodedBytes() throws Exception {
         // Serialization test only: no image download or API request is made by this test.

@@ -2,6 +2,9 @@
 param(
     [switch]$DryRun,
     [switch]$SkipBuild,
+    [switch]$RemovePreviousReports,
+    [ValidateSet('All', 'McDonalds', 'BurgerKing', 'Lotteria')]
+    [string[]]$Brand = @('All'),
     [string]$StateDirectory,
     [string]$OutputDirectory
 )
@@ -28,7 +31,7 @@ function Read-SavedRows {
 $content = @(Read-SavedRows 'menu-content.csv' -Required)
 $records = @(Read-SavedRows 'menu-records.csv')
 $representatives = @(Read-SavedRows 'representative-menus.csv')
-$brands = @('McDonalds', 'BurgerKing', 'Lotteria')
+$brands = if ('All' -in $Brand) { @('McDonalds', 'BurgerKing', 'Lotteria') } else { $Brand }
 $representativeIds = @{}
 foreach ($row in @($representatives) + @($content | Where-Object Role -eq 'Representative')) {
     $representativeIds[('{0}|{1}' -f $row.Brand, $row.Key)] = $true
@@ -71,6 +74,12 @@ try {
     if ($DryRun) { $runArgs += '--dry-run' }
     & $runner @runArgs
     if ($LASTEXITCODE -ne 0) { throw "Some reports failed or need review. See $OutputDirectory/runs for per-menu results." }
+    if ($RemovePreviousReports -and -not $DryRun) {
+        $index = Get-Content -LiteralPath (Join-Path $OutputDirectory 'index.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        Import-Module (Join-Path $PSScriptRoot 'ReportMaintenance.psm1') -Force
+        $removed = Remove-PreviousReportBodies -OutputDirectory $OutputDirectory -Summary $index.lastRun
+        Write-Host ("Previous report bodies removed: {0}" -f $removed)
+    }
 } finally {
     Remove-Item -LiteralPath $sourcePath -Force
 }

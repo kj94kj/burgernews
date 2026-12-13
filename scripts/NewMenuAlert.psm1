@@ -1339,7 +1339,8 @@ function Invoke-PriceComparisonAlert {
                 $active = $null -eq $_.EndDate -or $_.EndDate.Date -ge $Now.Date
                 $isLarge = $_.Brand -eq 'BurgerKing' -and $_.Name -match '\(\s*L\s*\)'
                 -not $isLarge -and ($representativeIds.ContainsKey($id) -or
-                    ($active -and ($recent -or $pendingById.ContainsKey($id))))
+                    ($active -and ($recent -or $pendingById.ContainsKey($id) -or
+                        ($savedById.ContainsKey($id) -and $savedById[$id].Status -eq 'Pending'))))
             } | ForEach-Object {
                 $id = '{0}|{1}' -f $_.Brand, $_.Key
                 $pending = if ($pendingById.ContainsKey($id)) { $pendingById[$id] } else { $null }

@@ -2,7 +2,7 @@
 
 저장된 신메뉴 판별 결과를 읽어 맥도날드·버거킹·롯데리아 신메뉴의 GPT-4o 구매 가이드를 메뉴별로 생성합니다.
 Java 17과 기존 버거킹 수집기의 Gradle 래퍼·Jackson 의존성을 재사용합니다.
-기존 수집·판별·CSV·텔레그램·정기 실행은 변경하지 않습니다. 웹·서버·DB는 추가하지 않습니다.
+정기 수집 후 가격·중량이 확보된 신메뉴의 보고서를 자동 생성합니다. 웹·서버·DB는 추가하지 않습니다.
 
 ## 실행
 
@@ -15,6 +15,12 @@ Java 17과 기존 버거킹 수집기의 Gradle 래퍼·Jackson 의존성을 재
 
 # 실제 전체 생성: 메뉴별 최대 1회 호출, 변경 없는 정상 보고서는 건너뜀
 .\scripts\generate-new-menu-reports.ps1 -SkipBuild
+
+# 맥도날드만 생성·갱신 (다른 브랜드 보고서와 색인은 유지)
+.\scripts\generate-new-menu-reports.ps1 -SkipBuild -Brand McDonalds
+
+# 정상 생성 후 해당 메뉴의 이전 본문·원시 응답을 삭제 (과거 실행에는 새 보고서 경로만 유지)
+.\scripts\generate-new-menu-reports.ps1 -SkipBuild -Brand McDonalds -RemovePreviousReports
 
 # 소스를 변경했거나 실행 파일이 없다면 빌드 포함 실행
 .\scripts\generate-new-menu-reports.ps1
@@ -36,12 +42,18 @@ Java 17과 기존 버거킹 수집기의 Gradle 래퍼·Jackson 의존성을 재
 
 ## 대상과 입력
 
+`401 (expired_secret_key)`는 API 키 만료를 뜻합니다. 키를 재발급하여 루트 `.env`의
+`OPENAI_API_KEY`를 교체합니다. 프로세스 환경변수가 우선하므로 `.env`를 사용할 때는
+현재 PowerShell에서 `Remove-Item Env:OPENAI_API_KEY -ErrorAction SilentlyContinue`로
+오래된 프로세스 값을 제거한 뒤 실행합니다. 실패 시 기존 정상 보고서는 삭제하지 않습니다.
+
 - `state/menu-content.csv`에서 저장된 `Role=New` 행만 대상으로 사용합니다. 날짜·NEW 배지로 다시 판별하거나 메뉴를 추가 수집하지 않습니다.
-- 같은 `Brand|Key`의 `state/menu-records.csv` 행에서 가격·중량을 읽습니다. 가격 비교 수집이 `Pending`인 메뉴도 제외하지 않습니다.
+- 같은 `Brand|Key`의 `state/menu-records.csv` 행에서 가격·중량을 읽습니다. 신메뉴와 대표 메뉴의 가격·중량이 모두 있어야 생성합니다.
+- 하나라도 누락되면 `waiting_for_data`로 기록하고 이미지 다운로드와 OpenAI 호출을 모두 생략합니다. 가격이 없으면 정기 수집에서 다음 날 다시 찾고, 필요한 값이 확보된 실행에서 보고서를 생성합니다.
 - `state/representative-menus.csv`를 브랜드별로 연결합니다. 대표 메뉴의 현재 실제 이름을 사용합니다.
   예를 들어 롯데리아 신메뉴 행의 과거 비교 이름이 불고기버거여도 대표 메뉴 파일의 리아 불고기를 사용합니다.
 - 대표 메뉴는 `Role`과 저장된 대표 메뉴 식별 키로 제외합니다. 메뉴별 식별 키가 같으면 한 번만 처리합니다.
-- 가격 데이터 행이 없어도 신메뉴 콘텐츠 행으로 처리하며 숫자는 `null`로 둡니다.
+- 가격 데이터 행이 없으면 신메뉴 콘텐츠 행으로 입력을 기록하되 생성은 보류합니다.
   대표 메뉴 파일 행이 없으면 저장된 대표 콘텐츠를 사용하고, 그 행에 가격·중량 열 자체가 없으면 신메뉴 행의 기존 대표 비교 수치를 활용합니다.
 - 현재 콘텐츠 행에서 빈 설명·이미지는 누락으로 취급합니다. 필드 자체가 없는 경우에만 같은 메뉴의 기존 수집 행을 보조로 읽습니다.
 
@@ -62,7 +74,7 @@ PNG/JPEG/GIF를 지원하며 메뉴 페이지 수집·외부 검색·이미지 �
 - `Brand/식별키SHA256/report.json`, `report.txt`: 마지막으로 정상 생성된 메뉴별 보고서입니다.
 - `runs/실행시각-식별자/메뉴SHA256/`: 해당 실행의 입력·JSON·응답·TXT·이미지·측정값·실패 기록입니다.
 - `runs/실행시각-식별자/summary.json`, `results.jsonl`: 메뉴별 상태·경로·오류·호출 수와 실행 요약입니다.
-- `index.json`: 마지막 실제 실행의 전체 대상과 메뉴별 보고서 경로입니다. dry-run은 이를 덮어쓰지 않습니다.
+- `index.json`: 메뉴별 현재 상태와 보고서 경로입니다. 브랜드를 골라 실행해도 다른 메뉴는 유지하고, `lastRun`에 마지막 실제 실행 요약을 저장합니다. dry-run은 이를 덮어쓰지 않습니다.
 
 | report.json 필드 | 내용 |
 | --- | --- |
@@ -90,7 +102,7 @@ dry-run 및 생성 전 실패에서는 생성 시각·토큰 사용량을 임의
 입력이 같고 정상 보고서가 있으면 OpenAI 요청은 생략합니다. dry-run은 이미지 바이트를 확인하지 않으며 중복 생략을 확정하지 않습니다.
 같은 출력 경로의 동시 실행은 파일 잠금으로 막습니다.
 
-상태는 `prepared`(dry-run), `success`, `skipped`, `needs_review`, `failed`입니다.
+상태는 `prepared`(dry-run), `waiting_for_data`(가격·중량 대기), `success`, `skipped`, `needs_review`, `failed`입니다.
 400~600자 범위나 다섯 항목 구성을 지키지 않은 응답은 원문·JSON을 보존하고 `needs_review`로 표시합니다.
 자동 API 재호출은 없습니다. 실패한 메뉴가 있어도 나머지를 계속 처리하고, 끝난 후 실패/검토 대상이 있으면 종료 코드 1을 반환합니다.
 실패·검토 결과는 성공 캐시를 덮어쓰지 않으며, 이전 정상 보고서는 그대로 남깁니다.

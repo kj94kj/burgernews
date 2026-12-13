@@ -1,0 +1,17 @@
+{
+  "_source": {
+    "url": "https://www.mcdonalds.co.kr/api/v1/kor/product/nutrition",
+    "capturedDate": "2026-12-14",
+    "note": "Selected menuGroup/menuName/nutritionFacts fields from five live rows; full response contained 185 rows."
+  },
+  "resultCode": 100,
+  "resultObject": {
+    "list": [
+      {"menuGroup":"라지 세트메뉴","menuName":"빅맥® 라지 세트","nutritionFacts":"-"},
+      {"menuGroup":"세트메뉴","menuName":"빅맥® 세트","nutritionFacts":"-"},
+      {"menuGroup":"버거","menuName":"빅맥®","nutritionFacts":"중량;223g,열량;582Kcal,포화지방;11g(71%),당;8g(8%),단백질;27g(48%),나트륨;902mg(45%)"},
+      {"menuGroup":"버거","menuName":"크리스마스 트러플 치즈 버거","nutritionFacts":"중량;268g,열량;779Kcal,포화지방;13g(84%),당;13g(13%),단백질;25g(45%),나트륨;1321mg(66%)"},
+      {"menuGroup":"버거","menuName":"크리스마스 핫 트러플 치즈 버거","nutritionFacts":"중량;278g,열량;782Kcal,포화지방;12g(82%),당;15g(15%),단백질;25g(45%),나트륨;1406mg(70%)"}
+    ]
+  }
+}

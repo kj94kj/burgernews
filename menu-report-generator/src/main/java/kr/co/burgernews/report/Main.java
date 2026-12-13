@@ -7,6 +7,9 @@ import java.nio.file.Path;
 
 public final class Main {
     public static void main(String[] args) {
+        // Windows console code pages must not override the UTF-8 PowerShell pipeline.
+        System.setOut(new java.io.PrintStream(System.out, true, StandardCharsets.UTF_8));
+        System.setErr(new java.io.PrintStream(System.err, true, StandardCharsets.UTF_8));
         try {
             if (args.length < 4 || args.length > 5 || (args.length == 5
                     && !args[4].equals("--dry-run") && !args[4].equals("--prepare-only"))) {

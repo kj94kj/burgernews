@@ -111,8 +111,21 @@ final class OpenAiReportClient implements ReportClient {
         metrics.put("responseModel", result.path("model").asText(""));
         metrics.put("finishReason", choice.path("finish_reason").asText(""));
         metrics.set("usage", result.has("usage") ? result.get("usage") : JSON.nullNode());
-        if (response.statusCode() != 200) metrics.put("error", "OpenAI HTTP " + response.statusCode() + ". No retry performed.");
+        if (response.statusCode() != 200) {
+            metrics.put("error", errorDescription(response.statusCode(), result));
+        }
         return new Generation(text, metrics, result);
+    }
+
+    static String errorDescription(int status, com.fasterxml.jackson.databind.JsonNode result) {
+        String code = result.path("error").path("code").asText("");
+        if (!code.matches("[a-z0-9_]{1,80}")) code = "";
+        String detail = "expired_secret_key".equals(code)
+                ? " API key has expired. Replace OPENAI_API_KEY (environment variable takes precedence over .env)."
+                : status == 401 ? " Authentication failed. Check OPENAI_API_KEY." : "";
+        // Do not echo the server's message: invalid-key responses may contain key fragments.
+        return "OpenAI HTTP " + status + (code.isEmpty() ? "" : " (" + code + ")")
+                + "." + detail + " No retry performed.";
     }
 
     static ObjectNode buildRequest(String prompt, ObjectNode data, ImageAsset image) throws IOException {

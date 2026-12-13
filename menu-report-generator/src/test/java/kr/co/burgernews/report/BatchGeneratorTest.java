@@ -63,7 +63,8 @@ class BatchGeneratorTest {
         FakeClient client = new FakeClient();
         var summary = new BatchGenerator(client).run(sources(), prompt(), output, true);
         assertEquals(8, summary.path("menuCount").asInt());
-        assertEquals(8, summary.path("counts").path("prepared").asInt());
+        assertEquals(6, summary.path("counts").path("prepared").asInt());
+        assertEquals(2, summary.path("counts").path("waiting_for_data").asInt());
         assertEquals(0, client.calls);
         assertEquals(0, client.imageCalls);
         assertEquals(0, summary.path("apiCallsAttempted").asInt());
@@ -88,6 +89,53 @@ class BatchGeneratorTest {
                 assertFalse(data.path("limitations").toString().contains("공식 설명에 구체적인 재료"));
             }
         }
+    }
+
+    @Test void everyMissingPriceOrWeightWaitsWithoutImageOrModelCallsAndResumesWhenReady() throws Exception {
+        for (String section : java.util.List.of("newMenu", "representative")) {
+            for (String field : section.equals("newMenu") ? java.util.List.of("NewPrice", "NewWeightG")
+                    : java.util.List.of("Price", "WeightG")) {
+                ObjectNode incomplete = source();
+                ((ObjectNode) incomplete.path(section)).put(field, "");
+                FakeClient client = new FakeClient();
+                var batch = new BatchGenerator(client);
+                var pending = batch.run(JSON.createArrayNode().add(incomplete), prompt(), output, false);
+                assertEquals(1, pending.path("counts").path("waiting_for_data").asInt(), section + "." + field);
+                assertEquals(0, client.calls);
+                assertEquals(0, client.imageCalls);
+                var complete = batch.run(JSON.createArrayNode().add(source()), prompt(), output, false);
+                assertEquals(1, complete.path("counts").path("success").asInt());
+                assertEquals(1, client.calls);
+                // Use a fresh directory on the next case so each resume is a real generation.
+                output = Files.createTempDirectory(output, "next-");
+            }
+        }
+    }
+
+    @Test void partialBrandRunPreservesOtherBrandsInIndexAndPublishedFiles() throws Exception {
+        FakeClient client = new FakeClient();
+        var batch = new BatchGenerator(client);
+        var all = batch.run(sources(), prompt(), output, false);
+        var retained = new java.util.HashMap<Path, String>();
+        for (JsonNode row : all.path("results")) {
+            if (!"McDonalds".equals(row.path("brand").asText()) && row.has("publishedReport")) {
+                Path file = output.resolve(row.path("publishedReport").asText());
+                retained.put(file, Files.readString(file));
+            }
+        }
+        var mcdonalds = JSON.createArrayNode();
+        for (JsonNode row : sources()) {
+            if (!"McDonalds".equals(row.path("newMenu").path("Brand").asText())) continue;
+            ((ObjectNode) row.path("newMenu")).put("NewWeightG", "268");
+            ((ObjectNode) row.path("representative")).put("WeightG", "223");
+            mcdonalds.add(row);
+        }
+        var partial = batch.run(mcdonalds, prompt(), output, false);
+        assertEquals(2, partial.path("counts").path("success").asInt());
+        JsonNode index = JSON.readTree(Files.readString(output.resolve("index.json")));
+        assertEquals(8, index.path("results").size());
+        assertEquals(2, index.path("lastRun").path("apiCallsAttempted").asInt());
+        for (var entry : retained.entrySet()) assertEquals(entry.getValue(), Files.readString(entry.getKey()));
     }
 
     @Test void successfulUnchangedReportsAreSkippedAndTimestampsDoNotInvalidate() throws Exception {

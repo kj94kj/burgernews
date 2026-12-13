@@ -43,15 +43,29 @@ HTML 엔티티 해제, Unicode NFKC 정규화, 공백·보이지 않는 공백 �
 가격·중량 중 하나라도 없으면 그 값이 필요한 비교 항목만 생략한다.
 비교 데이터 수집 오류는 신메뉴 판정과 알림 발송을 막지 않는다.
 
-중량은 [맥도날드 공식 영양정보](https://www.mcdonalds.co.kr/kor/menu/information/nutrition)와
-[롯데리아 공식 영양성분표](https://www.lotteeatz.com/upload/etc/ria/items.html)의
+맥도날드 중량은 [공식 영양정보 화면](https://www.mcdonalds.co.kr/kor/menu/information/nutrition)이 사용하는
+공개 API [`/api/v1/kor/product/nutrition`](https://www.mcdonalds.co.kr/api/v1/kor/product/nutrition)의
+`resultObject.list`에서 `menuGroup`이 정확히 `버거`인 행만 사용한다. `menuName`으로 메뉴를
+연결하고 `nutritionFacts`의 `중량;223g` 같은 항목에서 g 단위 중량을 읽는다. 세트·라지 세트·해피밀·
+맥모닝 단품·사이드·음료는 제외하며, 같은 이름의 버거 중량이 충돌하면 해당 이름은 사용하지 않는다.
+정기 수집에서는 알림 대기 목록과 별개로 3사 비교 데이터를 수집하므로, 기존 신메뉴의
+누락 중량도 다음 실행에서 보완한다. 확보한 중량은 재사용하고 실패 시 기존 값은 유지한다.
+롯데리아는 [공식 영양성분표](https://www.lotteeatz.com/upload/etc/ria/items.html)의
 단품 행에서 메뉴명으로 찾는다. 버거킹은 공식 메뉴 상세 화면의
 `원산지, 영양성분, 알레르기 유발성분` 팝업이 사용하는 공개 API
 [`BKR0347.json`](https://www.burgerking.co.kr/burgerking/BKR0347.json)의
 `allNutrientList`에서 단품 메뉴명과 `weight`를 조회한다. 중량 표를 읽지
 못하면 CSV의 `weightG` 열이 있을 때만 대체 사용한다. 맥도날드와 버거킹의
-현재 CSV에는 가격 및 판매 채널이 없으므로 별도 가격 자료가 필요하다. 맥도날드 공식 영양정보가
-스크립트 요청에 표를 반환하지 않으면 중량 비교도 표시되지 않는다.
+현재 CSV에는 가격 및 판매 채널이 없으므로 별도 가격 자료가 필요하다. 공식 API에서 중량을 확인하지
+못하면 해당 중량을 빈 값으로 유지하고 중량에 의존하는 비교는 표시하지 않는다.
+
+### 보고서 생성 조건
+
+수집·비교 단계 다음에 보고서 생성기를 실행한다. 신메뉴와 대표 메뉴의 가격·중량이 모두
+확보된 메뉴만 보고서를 생성하고, 하나라도 없으면 `waiting_for_data`로 보류한다.
+가격을 찾지 못하면 같은 날 반복 검색하지 않고 다음 날 다시 조회한다. 중량 누락도 다음 실행에서
+보완하며, 필요한 값이 확보되면 보고서를 생성한다. 기존 정상 보고서의 입력이 같으면 LLM 호출을
+생략한다. API 실패나 형식 오류를 자동 재호출하지 않는다.
 
 ### 신메뉴 발견 직후 비교 및 누락 항목 재시도
 
