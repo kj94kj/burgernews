@@ -249,7 +249,7 @@ try {
         -Now ([datetime]'2026-12-08') -SkipTelegram -SkipExternalNutrition
     Assert-Equal 'NoPendingComparisons' $result.Status
 
-    # When both prices have no channel label, all collected values still end retries.
+    # Search prices without a channel label are standard store prices and are compared.
     $unknownStatePath = Join-Path $testRoot 'unknown-channel-state'
     @([pscustomobject]@{menuCd='rep';menuNm='와퍼';imageDate='2026-11-01';newTag='N'}) |
         Export-Csv -LiteralPath $bkCsvPath -NoTypeInformation -Encoding UTF8
@@ -271,7 +271,12 @@ try {
     $result = Invoke-PriceComparisonAlert -BurgerKingCsv $bkCsvPath -StateDirectory $unknownStatePath `
         -Now ([datetime]'2026-12-07') -SkipTelegram -SkipExternalNutrition `
         -BlogItemsByMenu @{'신제품 와퍼'=@();'와퍼'=@($unknownRep)}
-    Assert-Equal 'Complete' $result.Status
+    Assert-Equal 'Simulated' $result.Status
+    Assert-Contains $result.Message '와퍼 5,000원 대비 +1,100원, +22.0%'
+    $storeRecord = @(Import-Csv (Join-Path $unknownStatePath 'menu-records.csv') | Where-Object Name -eq '신제품 와퍼')[0]
+    Assert-Equal 'store' $storeRecord.NewPriceChannel
+    Assert-Equal 'store' $storeRecord.RepresentativePriceChannel
+    Assert-Equal '1100' $storeRecord.PriceDifference
     $result = Invoke-PriceComparisonAlert -BurgerKingCsv $bkCsvPath -StateDirectory $unknownStatePath `
         -Now ([datetime]'2026-12-08') -SkipTelegram -SkipExternalNutrition
     Assert-Equal 'NoPendingComparisons' $result.Status

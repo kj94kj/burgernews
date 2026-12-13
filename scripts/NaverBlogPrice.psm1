@@ -51,15 +51,13 @@ function Get-NaverSinglePrice {
         $counts[$key]++
         $sources[$key] += [string]$item.link
         if (-not $channels.ContainsKey($key)) { $channels[$key] = @() }
-        $channels[$key] += if ($text -match '매장' -and $text -notmatch '배달') { 'store' }
-            elseif ($text -match '배달' -and $text -notmatch '매장') { 'delivery' }
-            else { 'unknown' }
+        # The store price is the standard: only a result that mentions delivery alone is a delivery price.
+        $channels[$key] += if ($text -match '배달' -and $text -notmatch '매장') { 'delivery' } else { 'store' }
     }
     if ($counts.Count -eq 0) { return $null }
     $sorted = @($counts.GetEnumerator() | Sort-Object -Property @{Expression='Value';Descending=$true}, @{Expression='Name';Descending=$false})
     if ($sorted.Count -gt 1 -and $sorted[0].Value -eq $sorted[1].Value) { return $null }
-    $channelValues = @($channels[$sorted[0].Name] | Sort-Object -Unique)
-    $channel = if ($channelValues.Count -eq 1) { $channelValues[0] } else { 'unknown' }
+    $channel = if (@($channels[$sorted[0].Name]) -contains 'store') { 'store' } else { 'delivery' }
     return [pscustomobject]@{
         Price = [int]$sorted[0].Name; Count = $sorted[0].Value
         Channel = $channel; Sources = @($sources[$sorted[0].Name])

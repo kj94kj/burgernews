@@ -25,6 +25,17 @@ Assert-Equal $null (Get-NaverSinglePrice -Items @() -MenuName '빅아치')
 Assert-Equal $null (Get-NaverSinglePrice -Items @($items[0], $items[2]) -MenuName '빅아치')
 Assert-Equal $null (Get-NaverSinglePrice -Items @((New-Result '빅아치버거' '세트 가격 10,900원')) -MenuName '빅아치')
 
+# The store price is the standard channel: a price is never left without a channel.
+function Get-TestChannel([string[]]$Descriptions) {
+    $results = @($Descriptions | ForEach-Object { New-Result '빅아치버거' $_ })
+    (Get-NaverSinglePrice -Items $results -MenuName '빅아치').Channel
+}
+Assert-Equal 'store' (Get-TestChannel @('단품 가격 8,900원'))
+Assert-Equal 'store' (Get-TestChannel @('매장 단품 가격 8,900원, 배달은 더 비쌉니다'))
+Assert-Equal 'delivery' (Get-TestChannel @('배달 단품 가격 8,900원'))
+Assert-Equal 'store' (Get-TestChannel @('배달 단품 가격 8,900원', '매장 단품 가격 8,900원'))
+Assert-Equal 'store' (Get-TestChannel @('배달 단품 가격 8,900원', '단품 가격 8,900원'))
+
 $whopper = @(
     (New-Result '초콜릿 와퍼 후기' '초콜릿 와퍼 단품 가격 9,800원'),
     (New-Result '와퍼 가격' '버거킹 와퍼 단품 가격 7,400원')

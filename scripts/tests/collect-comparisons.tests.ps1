@@ -54,7 +54,9 @@ try {
     Assert-Equal 'Complete' $new.Status
     Assert-Equal '' $new.InitialNotifiedAt
     $new = @($records | Where-Object Brand -eq 'BurgerKing')[0]
-    Assert-Equal '' $new.PriceDifference
+    # The unlabelled search price of the representative is a standard store price.
+    Assert-Equal 1100 $new.PriceDifference
+    Assert-Equal 'store' $new.RepresentativePriceChannel
     Assert-Equal 320 $new.NewWeightG
     Assert-Equal 286 $new.RepresentativeWeightG
     Assert-Equal 'https://example.com/rep' $new.RepresentativePriceSource
