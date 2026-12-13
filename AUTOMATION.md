@@ -469,3 +469,46 @@ NEW 메뉴와 대표메뉴만 조회하며, 기존 설명이 있고 이름·이�
 변경 클래스를 반영했다. 셸에서는 DNS 제한이 남아 있으나 공식 목록 API의 실제 필드를 확인했고,
 빅맥과 신메뉴 응답을 사용해 파싱부터 CSV 저장까지 검증했다.
 
+
+# 웹 페이지와 텔레그램 구독
+
+정기 실행(`collect-menus.ps1`)에 두 단계가 추가되어 있다. `-DisableNewMenuAlert`이면 둘 다 생략한다.
+
+## 구독 (`scripts/telegram-subscribers.ps1`)
+
+수집 직후, 신메뉴 알림 전에 실행한다. 텔레그램 `getUpdates`로 봇이 받은 새 메시지를 읽어
+`/start`를 보낸 채팅을 `state/telegram-subscribers.csv`에 추가하고 "가입했습니다" 확인 메시지를 보낸다.
+`/stop`은 해지한다. 저장하는 값은 채팅 ID와 상태·시각뿐이다. 읽은 위치는 `state/telegram-updates.json`에
+보관하여 같은 메시지를 다시 처리하지 않는다. 확인 메시지 전송이 실패하면 다음 실행에서 다시 보낸다.
+
+신메뉴 알림(`new-menu-alert.ps1`)은 기존대로 `TELEGRAM_CHAT_ID`에 먼저 보내고 발송 기록을 남긴 다음,
+같은 신메뉴 메시지를 그 시점의 구독자에게 한 번씩 보낸다. 받을 사람 목록은
+`state/telegram-broadcasts.json`에 두고 전송에 성공한 사람부터 지우므로 같은 알림이 두 번 가지 않는다.
+실패한 사람만 다음 실행에서 재시도하며 3일이 지나면 버린다. 봇을 차단한 채팅은 `Blocked`로 바꾼다.
+구독자 전송 실패는 기존 알림의 발송 기록에 영향을 주지 않는다. 가격 비교 업데이트와 판매 종료 알림은
+기존 채팅에만 보낸다.
+
+텔레그램은 받지 않은 메시지를 24시간까지만 보관한다. 하루 한 번 실행이 늦어지거나 빠지면 그 사이의
+`/start`가 사라질 수 있다. `telegram-subscribers.ps1`은 단독 실행할 수 있으므로 작업 스케줄러에
+더 짧은 주기로 따로 등록하면 가입 확인도 그만큼 빨라진다.
+
+## 웹 페이지 (`scripts/build-site.ps1`)
+
+보고서 생성 다음에 실행한다. `artifacts/reports/menus/index.json`에 연결된 정상(`success`) 보고서만 읽어
+`docs/index.html` 한 파일을 만든다. 메뉴마다 공식 이미지 URL, 공식 설명, 가격, 중량, 100g당 가격,
+대표 메뉴 대비 차이, 보고서 다섯 항목을 보여준다. 수치는 `report.json`에 저장된 값을 그대로 쓰며
+다시 계산하거나 검색하지 않는다. 출시일은 `state/menu-records.csv`에서 읽는다. 가격 출처 URL은 표시하지 않는다.
+이미지는 내려받지 않고 공식 URL을 그대로 참조한다. 입력이 같으면 같은 파일이 나온다.
+`docs` 폴더의 다른 파일은 건드리지 않는다.
+
+알림 신청 버튼은 `https://t.me/<봇 이름>?start=web`으로 연결한다. 봇 이름은 `TELEGRAM_BOT_USERNAME`
+(환경 변수 또는 `.env`)을 먼저 쓰고, 없으면 봇 토큰으로 `getMe`를 한 번 호출해 `state/telegram-bot.json`에
+저장한 값을 쓴다. 알 수 없으면 버튼 없이 페이지를 만든다. `BURGERNEWS_SITE_URL`(https 주소)을 설정하면
+가입 확인과 구독자 알림 끝에 웹 주소를 덧붙인다.
+
+```powershell
+.\scripts\build-site.ps1
+
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\tests\telegram-subscribers.tests.ps1"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\tests\build-site.tests.ps1"
+```

@@ -244,8 +244,23 @@ try {
         }
     }
 
+    if (-not $DisableNewMenuAlert) {
+        # New subscribers are recorded before today's alert, even when a collector failed.
+        try {
+            Write-RunLog 'Checking Telegram subscriptions.'
+            $subscriberOutput = @(& (Join-Path $PSScriptRoot 'telegram-subscribers.ps1') `
+                -StateDirectory $AlertStateDirectory)
+            Write-CollectorOutput -Lines $subscriberOutput
+        }
+        catch {
+            $message = "Telegram subscription check failed: $($_.Exception.Message)"
+            $failures.Add($message)
+            Write-RunLog -Level ERROR -Message $message
+        }
+    }
+
     if (-not $DisableNewMenuAlert -and $successfulMenuOutputs.Count -gt 0) {
-        $endingSoonOutput = Join-Path $runOutputDirectory 'ending-soon-menus.csv'
+        $endingSoonOutput =Join-Path $runOutputDirectory 'ending-soon-menus.csv'
         try {
             $alertScript = Join-Path $PSScriptRoot 'new-menu-alert.ps1'
             $alertArguments = @{
@@ -340,6 +355,20 @@ try {
         }
         catch {
             $message = "Menu report generation failed: $($_.Exception.Message)"
+            $failures.Add($message)
+            Write-RunLog -Level ERROR -Message $message
+        }
+    }
+
+    if (-not $DisableNewMenuAlert) {
+        # The page shows whatever reports are saved, so it is rebuilt even after a partial failure.
+        try {
+            Write-RunLog 'Building the static site from saved reports.'
+            $siteOutput = @(& (Join-Path $PSScriptRoot 'build-site.ps1') -StateDirectory $AlertStateDirectory)
+            Write-CollectorOutput -Lines $siteOutput
+        }
+        catch {
+            $message = "Site build failed: $($_.Exception.Message)"
             $failures.Add($message)
             Write-RunLog -Level ERROR -Message $message
         }

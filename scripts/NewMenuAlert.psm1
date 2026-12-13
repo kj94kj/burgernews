@@ -1226,6 +1226,8 @@ function Invoke-NewMenuAlert {
                 EndingAlertCount = $endingDue.Count
                 Sent = $true
                 Message = ($messages -join "`n`n")
+                # Only the new-menu part goes on to subscribers.
+                NewMenuMessage = if ($canSendNewMenus) { $newMenuMessage } else { '' }
                 EndingSoonCsv = $EndingSoonCsv
             }
         }

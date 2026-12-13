@@ -1,0 +1,89 @@
+﻿Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+function Assert-Contains([string]$Text, [string]$Expected) {
+    if (-not $Text.Contains($Expected)) { throw "Expected page to contain [$Expected]" }
+}
+function Assert-NotContains([string]$Text, [string]$Unexpected) {
+    if ($Text.Contains($Unexpected)) { throw "Expected page not to contain [$Unexpected]" }
+}
+
+$root = Join-Path ([IO.Path]::GetTempPath()) ('burgernews-site-' + [guid]::NewGuid().ToString('N'))
+$state = Join-Path $root 'state'
+$reports = Join-Path $root 'reports'
+$site = Join-Path $root 'docs'
+$utf8 = [Text.UTF8Encoding]::new($false)
+New-Item -ItemType Directory -Force -Path $state, (Join-Path $reports 'BurgerKing/a'), (Join-Path $reports 'BurgerKing/b') | Out-Null
+try {
+    # Sample values only; they do not describe a real menu.
+    $report = [ordered]@{
+        menuKey = 'BurgerKing|sample'; brand = 'BurgerKing'; menuName = '샘플 <버거>'; representativeMenuName = '기준버거'
+        generatedAt = '2026-12-01T09:30:00+09:00'; status = 'success'
+        newMenu = [ordered]@{ priceWon = 9100; weightG = 278; priceChannel = 'store'
+            officialDescription = '첫 줄<br>둘째 <b>줄</b>'; officialImageUrl = 'https://example.test/a.png'
+            priceSource = 'https://example.test/private-source' }
+        representative = [ordered]@{ priceWon = 5700; weightG = 300 }
+        comparison = [ordered]@{ priceDifference = 3400; priceChangePercent = 59.6; weightDifference = -22
+            weightChangePercent = -7.3; newPricePer100gWon = 3273; representativePricePer100gWon = 1900
+            unitPriceChangePercent = 72.3; sameSalesChannelConfirmed = $true }
+        priceComparisonWarnings = @()
+        menuFeatures = '특징 본문'; priceAnalysis = '가격 본문'; weightAnalysis = '중량 본문'
+        valueAnalysis = '가성비 본문'; overallAssessment = '종합 본문'
+    }
+    [IO.File]::WriteAllText((Join-Path $reports 'BurgerKing/a/report.json'), ($report | ConvertTo-Json -Depth 6), $utf8)
+    $failed = [ordered]@{ menuKey = 'BurgerKing|other'; brand = 'BurgerKing'; menuName = '검토 대상'; status = 'needs_review' }
+    [IO.File]::WriteAllText((Join-Path $reports 'BurgerKing/b/report.json'), ($failed | ConvertTo-Json), $utf8)
+    $index = [ordered]@{ results = @(
+        [ordered]@{ menuKey = 'BurgerKing|sample'; status = 'success'; publishedReport = 'BurgerKing/a/report.json' },
+        [ordered]@{ menuKey = 'BurgerKing|other'; status = 'needs_review'; publishedReport = 'BurgerKing/b/report.json' },
+        [ordered]@{ menuKey = 'BurgerKing|waiting'; status = 'waiting_for_data' }) }
+    [IO.File]::WriteAllText((Join-Path $reports 'index.json'), ($index | ConvertTo-Json -Depth 6), $utf8)
+    '"Brand","Key","ReleaseDate"', '"BurgerKing","sample","2026-11-20T00:00:00.0000000"' |
+        Set-Content -LiteralPath (Join-Path $state 'menu-records.csv') -Encoding UTF8
+
+    $builder = Join-Path (Split-Path -Parent $PSScriptRoot) 'build-site.ps1'
+    $arguments = @{ StateDirectory = $state; ReportDirectory = $reports; OutputDirectory = $site; SkipTelegramLookup = $true }
+    $null = & $builder @arguments -TelegramBotUsername 'sample_news_bot'
+    $html = [IO.File]::ReadAllText((Join-Path $site 'index.html'), $utf8)
+
+    Assert-Contains $html '샘플 &lt;버거&gt;'
+    Assert-Contains $html 'src="https://example.test/a.png"'
+    Assert-Contains $html '첫 줄<br>둘째 줄'
+    Assert-Contains $html '2026-11-20 출시'
+    Assert-Contains $html '가격 (매장가)'
+    Assert-Contains $html '9,100원'
+    Assert-Contains $html '기준버거 5,700원보다 3,400원(+59.6%) 비쌈'
+    Assert-Contains $html '기준버거 300g보다 22g(-7.3%) 가벼움'
+    Assert-Contains $html '기준버거 1,900원 대비 +72.3%'
+    Assert-Contains $html '<h3>종합 평가</h3><p>종합 본문</p>'
+    Assert-Contains $html 'href="https://t.me/sample_news_bot?start=web"'
+    Assert-Contains $html '마지막 보고서 작성 2026-12-01'
+    Assert-NotContains $html '검토 대상'
+    Assert-NotContains $html 'private-source'
+    if (-not (Test-Path -LiteralPath (Join-Path $site '.nojekyll'))) { throw '.nojekyll was not created.' }
+
+    # Same input gives the same file, and files already in the folder are left alone.
+    [IO.File]::WriteAllText((Join-Path $site 'keep.txt'), 'keep', $utf8)
+    $null = & $builder @arguments -TelegramBotUsername 'sample_news_bot'
+    if ($html -ne [IO.File]::ReadAllText((Join-Path $site 'index.html'), $utf8)) { throw 'Rebuild changed the page.' }
+    if (-not (Test-Path -LiteralPath (Join-Path $site 'keep.txt'))) { throw 'Existing file was removed.' }
+
+    # Without a bot name the page is still built, without the button.
+    $null = & $builder @arguments -TelegramBotUsername '' 3>$null
+    $html = [IO.File]::ReadAllText((Join-Path $site 'index.html'), $utf8)
+    if ($env:TELEGRAM_BOT_USERNAME -or [Environment]::GetEnvironmentVariable('TELEGRAM_BOT_USERNAME', 'User')) {
+        Write-Output 'Skipped the no-button check because a bot username is configured on this machine.'
+    } else {
+        Assert-NotContains $html 't.me/'
+    }
+
+    # No reports yet.
+    Remove-Item -LiteralPath (Join-Path $reports 'index.json') -Force
+    $null = & $builder @arguments -TelegramBotUsername 'sample_news_bot'
+    Assert-Contains ([IO.File]::ReadAllText((Join-Path $site 'index.html'), $utf8)) '아직 보여줄 신메뉴 보고서가 없습니다.'
+}
+finally {
+    Remove-Item -LiteralPath $root -Recurse -Force
+}
+
+Write-Output 'All site build tests passed.'

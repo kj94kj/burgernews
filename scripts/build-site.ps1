@@ -1,0 +1,304 @@
+﻿[CmdletBinding()]
+param(
+    [string]$StateDirectory,
+    [string]$ReportDirectory,
+    [string]$OutputDirectory,
+    [string]$TelegramBotUsername,
+    [switch]$SkipTelegramLookup
+)
+
+# Builds one static page from the saved reports. It only reads what earlier steps stored:
+# no collecting, no searching, no recalculating, and no text generation happen here.
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$utf8 = [System.Text.UTF8Encoding]::new($false)
+
+$projectRoot = Split-Path -Parent $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($StateDirectory)) { $StateDirectory = Join-Path $projectRoot 'state' }
+if ([string]::IsNullOrWhiteSpace($ReportDirectory)) { $ReportDirectory = Join-Path $projectRoot 'artifacts/reports/menus' }
+if ([string]::IsNullOrWhiteSpace($OutputDirectory)) { $OutputDirectory = Join-Path $projectRoot 'docs' }
+Import-Module (Join-Path $PSScriptRoot 'TelegramSubscribers.psm1') -Force
+
+function ConvertTo-Html([object]$Value) {
+    return [Net.WebUtility]::HtmlEncode([string]$Value)
+}
+
+function ConvertTo-PlainText([object]$Value) {
+    # Official descriptions carry markup such as <br> and <sub>; show them as plain text.
+    $text = [string]$Value -replace '(?i)<br\s*/?>', "`n" -replace '<[^>]+>', ''
+    $text = [Net.WebUtility]::HtmlDecode($text) -replace '[ \t]+', ' '
+    return (@($text -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) -join "`n")
+}
+
+function Get-Field([object]$Object, [string]$Name) {
+    if ($null -eq $Object -or $null -eq $Object.PSObject.Properties[$Name]) { return $null }
+    return $Object.$Name
+}
+
+function Format-Number([object]$Value) {
+    return ([decimal]$Value).ToString('#,##0.##', [Globalization.CultureInfo]::InvariantCulture)
+}
+
+function Format-Percent([object]$Value) {
+    $number = [decimal]$Value
+    $sign = if ($number -gt 0) { '+' } else { '' }
+    return $sign + $number.ToString('0.0', [Globalization.CultureInfo]::InvariantCulture) + '%'
+}
+
+function Get-DifferenceText([string]$RepName, [object]$RepValue, [string]$Unit, [object]$Difference,
+    [object]$Percent, [string]$More, [string]$Less) {
+    if ($null -eq $RepValue) { return '' }
+    $base = '{0} {1}{2}' -f $RepName, (Format-Number $RepValue), $Unit
+    if ($null -eq $Difference -or $null -eq $Percent) { return $base }
+    $amount = [decimal]$Difference
+    if ($amount -eq 0) { return $base + '과 같음' }
+    $word = if ($amount -gt 0) { $More } else { $Less }
+    return '{0}보다 {1}{2}({3}) {4}' -f $base, (Format-Number ([Math]::Abs($amount))), $Unit, (Format-Percent $Percent), $word
+}
+
+$brandLabels = [ordered]@{ McDonalds = '맥도날드'; BurgerKing = '버거킹'; Lotteria = '롯데리아' }
+$channelLabels = @{ store = '매장가'; delivery = '배달가' }
+$sections = [ordered]@{
+    menuFeatures = '메뉴 특징'; priceAnalysis = '가격 비교'; weightAnalysis = '중량 비교'
+    valueAnalysis = '가성비 분석'; overallAssessment = '종합 평가'
+}
+
+$indexPath = Join-Path $ReportDirectory 'index.json'
+$results = @()
+if (Test-Path -LiteralPath $indexPath -PathType Leaf) {
+    $index = Get-Content -LiteralPath $indexPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $results = @(Get-Field $index 'results')
+}
+$releaseDates = @{}
+$recordPath = Join-Path $StateDirectory 'menu-records.csv'
+if (Test-Path -LiteralPath $recordPath -PathType Leaf) {
+    foreach ($row in @(Import-Csv -LiteralPath $recordPath -Encoding UTF8)) {
+        $parsed = [datetime]::MinValue
+        if ([datetime]::TryParse([string]$row.ReleaseDate, [Globalization.CultureInfo]::InvariantCulture,
+                [Globalization.DateTimeStyles]::None, [ref]$parsed)) {
+            $releaseDates[('{0}|{1}' -f $row.Brand, $row.Key)] = $parsed
+        }
+    }
+}
+
+$menus = @()
+$latestReport = [datetime]::MinValue
+foreach ($entry in $results) {
+    $relative = [string](Get-Field $entry 'publishedReport')
+    if ([string]::IsNullOrWhiteSpace($relative)) { continue }
+    $reportPath = Join-Path $ReportDirectory $relative
+    if (-not (Test-Path -LiteralPath $reportPath -PathType Leaf)) { continue }
+    $report = Get-Content -LiteralPath $reportPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ([string](Get-Field $report 'status') -ne 'success') { continue }
+    $menuKey = [string](Get-Field $report 'menuKey')
+    # The page date is the newest report, so rebuilding unchanged data produces the same file.
+    $generated = Get-Field $report 'generatedAt'
+    if ($null -ne $generated) {
+        $generatedAt = if ($generated -is [datetime]) { $generated.ToLocalTime() } else { ([datetimeoffset]::Parse([string]$generated, [Globalization.CultureInfo]::InvariantCulture)).LocalDateTime }
+        if ($generatedAt -gt $latestReport) { $latestReport = $generatedAt }
+    }
+    $menus += [pscustomobject]@{
+        Report = $report
+        ReleaseDate = if ($releaseDates.ContainsKey($menuKey)) { $releaseDates[$menuKey] } else { $null }
+    }
+}
+$menus = @($menus | Sort-Object `
+    @{ Expression = { if ($null -eq $_.ReleaseDate) { [datetime]::MinValue } else { $_.ReleaseDate } }; Descending = $true },
+    @{ Expression = { [string]$_.Report.brand } }, @{ Expression = { [string]$_.Report.menuName } })
+
+$cards = [Text.StringBuilder]::new()
+foreach ($menu in $menus) {
+    $report = $menu.Report
+    $new = Get-Field $report 'newMenu'
+    $rep = Get-Field $report 'representative'
+    $comparison = Get-Field $report 'comparison'
+    $brand = [string]$report.brand
+    $brandLabel = if ($brandLabels.Contains($brand)) { $brandLabels[$brand] } else { $brand }
+    $name = [string]$report.menuName
+    $repName = [string]$report.representativeMenuName
+
+    $null = $cards.AppendLine(('<article class="card" data-brand="{0}">' -f (ConvertTo-Html $brand)))
+    $imageUrl = [string](Get-Field $new 'officialImageUrl')
+    if ($imageUrl -match '^https://[^\s"<>]+$') {
+        $null = $cards.AppendLine(('  <div class="photo"><img src="{0}" alt="{1}" loading="lazy" referrerpolicy="no-referrer"></div>' -f
+            (ConvertTo-Html $imageUrl), (ConvertTo-Html $name)))
+    }
+    $null = $cards.AppendLine('  <div class="body">')
+    $meta = '<span class="brand brand-{0}">{1}</span>' -f (ConvertTo-Html $brand.ToLowerInvariant()), (ConvertTo-Html $brandLabel)
+    if ($null -ne $menu.ReleaseDate) {
+        $meta += '<span class="date">{0} 출시</span>' -f $menu.ReleaseDate.ToString('yyyy-MM-dd')
+    }
+    $null = $cards.AppendLine("    <p class=`"meta`">$meta</p>")
+    $null = $cards.AppendLine(('    <h2>{0}</h2>' -f (ConvertTo-Html $name)))
+    $description = ConvertTo-PlainText (Get-Field $new 'officialDescription')
+    if ($description) {
+        $null = $cards.AppendLine(('    <p class="official">{0}</p>' -f ((ConvertTo-Html $description) -replace "`n", '<br>')))
+    }
+
+    $stats = @()
+    $price = Get-Field $new 'priceWon'
+    if ($null -ne $price) {
+        $channel = [string](Get-Field $new 'priceChannel')
+        $label = if ($channelLabels.ContainsKey($channel)) { '가격 ({0})' -f $channelLabels[$channel] } else { '가격' }
+        $stats += [pscustomobject]@{
+            Label = $label; Value = (Format-Number $price) + '원'
+            Note = Get-DifferenceText $repName (Get-Field $rep 'priceWon') '원' (Get-Field $comparison 'priceDifference') `
+                (Get-Field $comparison 'priceChangePercent') '비쌈' '저렴'
+        }
+    }
+    $weight = Get-Field $new 'weightG'
+    if ($null -ne $weight) {
+        $stats += [pscustomobject]@{
+            Label = '중량'; Value = (Format-Number $weight) + 'g'
+            Note = Get-DifferenceText $repName (Get-Field $rep 'weightG') 'g' (Get-Field $comparison 'weightDifference') `
+                (Get-Field $comparison 'weightChangePercent') '무거움' '가벼움'
+        }
+    }
+    $unit = Get-Field $comparison 'newPricePer100gWon'
+    if ($null -ne $unit) {
+        $repUnit = Get-Field $comparison 'representativePricePer100gWon'
+        $unitPercent = Get-Field $comparison 'unitPriceChangePercent'
+        $note = ''
+        if ($null -ne $repUnit) {
+            $note = '{0} {1}원' -f $repName, (Format-Number $repUnit)
+            if ($null -ne $unitPercent) { $note += ' 대비 ' + (Format-Percent $unitPercent) }
+        }
+        $stats += [pscustomobject]@{ Label = '100g당 가격'; Value = (Format-Number $unit) + '원'; Note = $note }
+    }
+    if ($stats.Count -gt 0) {
+        $null = $cards.AppendLine('    <dl class="stats">')
+        foreach ($stat in $stats) {
+            $noteHtml = if ($stat.Note) { '<small>{0}</small>' -f (ConvertTo-Html $stat.Note) } else { '' }
+            $null = $cards.AppendLine(('      <div><dt>{0}</dt><dd>{1}{2}</dd></div>' -f
+                (ConvertTo-Html $stat.Label), (ConvertTo-Html $stat.Value), $noteHtml))
+        }
+        $null = $cards.AppendLine('    </dl>')
+    }
+    foreach ($warning in @(Get-Field $report 'priceComparisonWarnings')) {
+        if (-not [string]::IsNullOrWhiteSpace([string]$warning)) {
+            $null = $cards.AppendLine(('    <p class="warning">{0}</p>' -f (ConvertTo-Html $warning)))
+        }
+    }
+
+    $null = $cards.AppendLine('    <div class="report">')
+    foreach ($field in $sections.Keys) {
+        $text = [string](Get-Field $report $field)
+        if ([string]::IsNullOrWhiteSpace($text)) { continue }
+        $null = $cards.AppendLine(('      <h3>{0}</h3><p>{1}</p>' -f $sections[$field],
+            ((ConvertTo-Html $text.Trim()) -replace '\r?\n', '<br>')))
+    }
+    $null = $cards.AppendLine('    </div>')
+    $null = $cards.AppendLine('  </div>')
+    $null = $cards.AppendLine('</article>')
+}
+
+$settings = Get-TelegramSettings -ProjectRoot $projectRoot
+$configuredName = if ([string]::IsNullOrWhiteSpace($TelegramBotUsername)) { $settings.BotUsername } else { $TelegramBotUsername }
+$botUsername = Get-TelegramBotUsername -StateDirectory $StateDirectory -Configured $configuredName `
+    -BotToken $settings.Token -SkipLookup:$SkipTelegramLookup
+$subscribe = ''
+if ($botUsername) {
+    $subscribe = '<a class="subscribe" href="https://t.me/{0}?start=web" target="_blank" rel="noopener">텔레그램으로 신메뉴 알림 받기</a><p class="hint">텔레그램에서 시작 버튼을 누르면 가입됩니다. 해지는 /stop 입니다.</p>' -f $botUsername
+}
+else {
+    Write-Warning 'Telegram bot username is unknown, so the page was built without the subscribe button.'
+}
+
+$filters = '<button type="button" class="on" data-filter="">전체</button>'
+foreach ($brand in $brandLabels.Keys) {
+    if (@($menus | Where-Object { [string]$_.Report.brand -eq $brand }).Count -gt 0) {
+        $filters += '<button type="button" data-filter="{0}">{1}</button>' -f $brand, $brandLabels[$brand]
+    }
+}
+$content = if ($menus.Count -gt 0) {
+    "<nav class=`"filters`" aria-label=`"브랜드`">$filters</nav>`n<main>`n$($cards.ToString())</main>"
+} else {
+    '<main><p class="empty">아직 보여줄 신메뉴 보고서가 없습니다.</p></main>'
+}
+
+$updatedLine = if ($latestReport -gt [datetime]::MinValue) { '<p>마지막 보고서 작성 {0}</p>' -f $latestReport.ToString('yyyy-MM-dd HH:mm') } else { '' }
+$html = @"
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>버거뉴스 · 햄버거 신메뉴 비교</title>
+<meta name="description" content="맥도날드, 버거킹, 롯데리아 신메뉴의 가격과 중량, 100g당 가격을 대표 메뉴와 비교합니다.">
+<style>
+:root { --bg:#faf7f2; --card:#ffffff; --text:#1f1b16; --muted:#6b635a; --line:#e7dfd3; --accent:#d9480f; --soft:#f4eee5; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#161412; --card:#211e1b; --text:#f2ede6; --muted:#a59c91; --line:#34302b; --accent:#ff922b; --soft:#2a2622; }
+}
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:16px/1.65 -apple-system,"Segoe UI","Malgun Gothic","Apple SD Gothic Neo",sans-serif; }
+header, .filters, main, footer { max-width:780px; margin:0 auto; padding:0 20px; }
+header { padding-top:48px; padding-bottom:8px; }
+h1 { margin:0 0 6px; font-size:30px; letter-spacing:-0.02em; }
+header p { margin:0; color:var(--muted); }
+.subscribe { display:inline-block; margin-top:20px; padding:12px 20px; border-radius:999px; background:var(--accent); color:#fff; font-weight:700; text-decoration:none; }
+.subscribe:hover { filter:brightness(1.08); }
+header .hint { margin-top:8px; font-size:13px; }
+.filters { display:flex; flex-wrap:wrap; gap:8px; margin-top:28px; }
+.filters button { padding:6px 14px; border:1px solid var(--line); border-radius:999px; background:transparent; color:var(--muted); font:inherit; font-size:14px; cursor:pointer; }
+.filters button.on { border-color:var(--text); background:var(--text); color:var(--bg); }
+main { padding-top:20px; padding-bottom:40px; }
+.card { margin-bottom:20px; border:1px solid var(--line); border-radius:16px; background:var(--card); overflow:hidden; }
+.card[hidden] { display:none; }
+.photo { background:var(--soft); text-align:center; }
+.photo img { display:block; width:100%; max-height:300px; object-fit:contain; padding:16px; }
+.body { padding:20px 22px 24px; }
+.meta { display:flex; align-items:center; gap:10px; margin:0 0 6px; font-size:13px; color:var(--muted); }
+.brand { padding:2px 10px; border-radius:999px; background:var(--soft); color:var(--text); font-weight:700; }
+h2 { margin:0 0 8px; font-size:22px; line-height:1.35; letter-spacing:-0.01em; }
+.official { margin:0 0 18px; color:var(--muted); font-size:15px; }
+.stats { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin:0 0 14px; }
+.stats div { padding:12px 14px; border-radius:12px; background:var(--soft); }
+.stats dt { font-size:13px; color:var(--muted); }
+.stats dd { margin:2px 0 0; font-size:21px; font-weight:700; font-variant-numeric:tabular-nums; }
+.stats small { display:block; margin-top:4px; font-size:12.5px; font-weight:400; line-height:1.45; color:var(--muted); }
+.warning { margin:0 0 14px; font-size:13px; color:var(--muted); }
+.report h3 { margin:16px 0 2px; font-size:14px; color:var(--accent); }
+.report p { margin:0; }
+.empty { padding:48px 0; text-align:center; color:var(--muted); }
+footer { padding-bottom:48px; font-size:13px; color:var(--muted); }
+footer p { margin:0 0 4px; }
+@media (max-width:560px) { .stats { grid-template-columns:1fr; } h1 { font-size:26px; } }
+</style>
+</head>
+<body>
+<header>
+<h1>버거뉴스</h1>
+<p>맥도날드·버거킹·롯데리아 신메뉴를 각 브랜드 대표 메뉴와 비교합니다.</p>
+$subscribe
+</header>
+$content
+<footer>
+<p>가격과 중량은 수집한 시점의 단품 기준이며 매장과 시기에 따라 다를 수 있습니다.</p>
+<p>분석 글은 수집한 수치와 공식 설명을 바탕으로 AI가 작성했습니다. 메뉴 이미지와 설명의 출처는 각 브랜드 공식 사이트입니다.</p>
+$updatedLine
+</footer>
+<script>
+document.querySelectorAll('.filters button').forEach(function (button) {
+  button.addEventListener('click', function () {
+    var brand = button.getAttribute('data-filter');
+    document.querySelectorAll('.filters button').forEach(function (other) { other.classList.toggle('on', other === button); });
+    document.querySelectorAll('.card').forEach(function (card) { card.hidden = brand !== '' && card.getAttribute('data-brand') !== brand; });
+  });
+});
+</script>
+</body>
+</html>
+"@
+
+New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
+$indexHtml = Join-Path $OutputDirectory 'index.html'
+$temporaryPath = '{0}.{1}.tmp' -f $indexHtml, ([guid]::NewGuid().ToString('N'))
+[IO.File]::WriteAllText($temporaryPath, $html, $utf8)
+Copy-Item -LiteralPath $temporaryPath -Destination $indexHtml -Force
+Remove-Item -LiteralPath $temporaryPath -Force
+# GitHub Pages should serve the folder as-is.
+$noJekyll = Join-Path $OutputDirectory '.nojekyll'
+if (-not (Test-Path -LiteralPath $noJekyll)) { [IO.File]::WriteAllText($noJekyll, '', $utf8) }
+
+Write-Output ('Site built: {0}; menus: {1}; subscribe button: {2}' -f $indexHtml, $menus.Count, [bool]$botUsername)

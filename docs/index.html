@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>버거뉴스 · 햄버거 신메뉴 비교</title>
+<meta name="description" content="맥도날드, 버거킹, 롯데리아 신메뉴의 가격과 중량, 100g당 가격을 대표 메뉴와 비교합니다.">
+<style>
+:root { --bg:#faf7f2; --card:#ffffff; --text:#1f1b16; --muted:#6b635a; --line:#e7dfd3; --accent:#d9480f; --soft:#f4eee5; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#161412; --card:#211e1b; --text:#f2ede6; --muted:#a59c91; --line:#34302b; --accent:#ff922b; --soft:#2a2622; }
+}
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:16px/1.65 -apple-system,"Segoe UI","Malgun Gothic","Apple SD Gothic Neo",sans-serif; }
+header, .filters, main, footer { max-width:780px; margin:0 auto; padding:0 20px; }
+header { padding-top:48px; padding-bottom:8px; }
+h1 { margin:0 0 6px; font-size:30px; letter-spacing:-0.02em; }
+header p { margin:0; color:var(--muted); }
+.subscribe { display:inline-block; margin-top:20px; padding:12px 20px; border-radius:999px; background:var(--accent); color:#fff; font-weight:700; text-decoration:none; }
+.subscribe:hover { filter:brightness(1.08); }
+header .hint { margin-top:8px; font-size:13px; }
+.filters { display:flex; flex-wrap:wrap; gap:8px; margin-top:28px; }
+.filters button { padding:6px 14px; border:1px solid var(--line); border-radius:999px; background:transparent; color:var(--muted); font:inherit; font-size:14px; cursor:pointer; }
+.filters button.on { border-color:var(--text); background:var(--text); color:var(--bg); }
+main { padding-top:20px; padding-bottom:40px; }
+.card { margin-bottom:20px; border:1px solid var(--line); border-radius:16px; background:var(--card); overflow:hidden; }
+.card[hidden] { display:none; }
+.photo { background:var(--soft); text-align:center; }
+.photo img { display:block; width:100%; max-height:300px; object-fit:contain; padding:16px; }
+.body { padding:20px 22px 24px; }
+.meta { display:flex; align-items:center; gap:10px; margin:0 0 6px; font-size:13px; color:var(--muted); }
+.brand { padding:2px 10px; border-radius:999px; background:var(--soft); color:var(--text); font-weight:700; }
+h2 { margin:0 0 8px; font-size:22px; line-height:1.35; letter-spacing:-0.01em; }
+.official { margin:0 0 18px; color:var(--muted); font-size:15px; }
+.stats { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin:0 0 14px; }
+.stats div { padding:12px 14px; border-radius:12px; background:var(--soft); }
+.stats dt { font-size:13px; color:var(--muted); }
+.stats dd { margin:2px 0 0; font-size:21px; font-weight:700; font-variant-numeric:tabular-nums; }
+.stats small { display:block; margin-top:4px; font-size:12.5px; font-weight:400; line-height:1.45; color:var(--muted); }
+.warning { margin:0 0 14px; font-size:13px; color:var(--muted); }
+.report h3 { margin:16px 0 2px; font-size:14px; color:var(--accent); }
+.report p { margin:0; }
+.empty { padding:48px 0; text-align:center; color:var(--muted); }
+footer { padding-bottom:48px; font-size:13px; color:var(--muted); }
+footer p { margin:0 0 4px; }
+@media (max-width:560px) { .stats { grid-template-columns:1fr; } h1 { font-size:26px; } }
+</style>
+</head>
+<body>
+<header>
+<h1>버거뉴스</h1>
+<p>맥도날드·버거킹·롯데리아 신메뉴를 각 브랜드 대표 메뉴와 비교합니다.</p>
+<a class="subscribe" href="https://t.me/burgernews_bot?start=web" target="_blank" rel="noopener">텔레그램으로 신메뉴 알림 받기</a><p class="hint">텔레그램에서 시작 버튼을 누르면 가입됩니다. 해지는 /stop 입니다.</p>
+</header>
+<nav class="filters" aria-label="브랜드"><button type="button" class="on" data-filter="">전체</button><button type="button" data-filter="McDonalds">맥도날드</button><button type="button" data-filter="BurgerKing">버거킹</button><button type="button" data-filter="Lotteria">롯데리아</button></nav>
+<main>
+<article class="card" data-brand="BurgerKing">
+  <div class="photo"><img src="https://mob-prd.burgerking.co.kr/images/menu/web/main/2026/12/04/cefa6f26-5500-491d-8ba3-4c8dcf0e18ca.png" alt="해장 와퍼" loading="lazy" referrerpolicy="no-referrer"></div>
+  <div class="body">
+    <p class="meta"><span class="brand brand-burgerking">버거킹</span><span class="date">2026-12-04 출시</span></p>
+    <h2>해장 와퍼</h2>
+    <p class="official">숙취를 꽉 눌러주는 묵직한 한 입</p>
+    <dl class="stats">
+      <div><dt>가격 (매장가)</dt><dd>11,900원<small>와퍼 7,400원보다 4,500원(+60.8%) 비쌈</small></dd></div>
+      <div><dt>중량</dt><dd>382g<small>와퍼 286g보다 96g(+33.6%) 무거움</small></dd></div>
+      <div><dt>100g당 가격</dt><dd>3,115원<small>와퍼 2,587원 대비 +20.4%</small></dd></div>
+    </dl>
+    <div class="report">
+      <h3>메뉴 특징</h3><p>해장 와퍼는 &#39;숙취를 꽉 눌러주는 묵직한 한 입&#39;을 콘셉트로 한 버거킹의 신메뉴입니다.</p>
+      <h3>가격 비교</h3><p>해장 와퍼의 가격은 11,900원으로, 와퍼(7,400원)보다 4,500원(60.8%) 더 비쌉니다. 이는 소비자에게 상당한 추가 지출을 요구할 수 있습니다.</p>
+      <h3>중량 비교</h3><p>해장 와퍼의 중량은 382g으로, 와퍼(286g)보다 96g(33.6%) 더 많습니다. 와퍼 하나로는 부족했던 분들에게는 더 든든한 선택이 될 수 있습니다.</p>
+      <h3>가성비 분석</h3><p>100g당 가격은 해장 와퍼가 3,115원으로, 와퍼의 2,587원보다 20.4% 높습니다. 가격 증가율이 중량 증가율보다 커서, 중량 대비 가성비는 와퍼가 더 유리합니다. 그러나 맛이나 품질은 별개의 문제입니다.</p>
+      <h3>종합 평가</h3><p>더 많은 양을 원하고 추가 비용을 감수할 수 있다면 해장 와퍼가 적합합니다. 반면, 식비와 중량 대비 가성비를 중요시한다면 와퍼를 선택하는 것이 합리적입니다.</p>
+    </div>
+  </div>
+</article>
+<article class="card" data-brand="McDonalds">
+  <div class="photo"><img src="https://www.mcdonalds.co.kr/upload/2026/11/Corp_PC_VIEW_772x530_26%ED%8A%B8%EB%9F%AC%ED%94%8C%EC%B9%98%EC%A6%88%EB%B2%84%EA%B1%B0_EVM.png" alt="크리스마스 트러플 치즈 버거" loading="lazy" referrerpolicy="no-referrer"></div>
+  <div class="body">
+    <p class="meta"><span class="brand brand-mcdonalds">맥도날드</span><span class="date">2026-11-26 출시</span></p>
+    <h2>크리스마스 트러플 치즈 버거</h2>
+    <p class="official">네 가지 치즈와 매쉬드 포테이토로 만든 프랑스의<br>겨울 요리 알리고에 향긋한 트러플 랜치 소스까지!<br>풍미 가득한 크리스마스 한정 버거</p>
+    <dl class="stats">
+      <div><dt>가격 (매장가)</dt><dd>8,500원<small>빅맥&#174; 5,700원보다 2,800원(+49.1%) 비쌈</small></dd></div>
+      <div><dt>중량</dt><dd>268g<small>빅맥&#174; 223g보다 45g(+20.2%) 무거움</small></dd></div>
+      <div><dt>100g당 가격</dt><dd>3,172원<small>빅맥&#174; 2,556원 대비 +24.1%</small></dd></div>
+    </dl>
+    <div class="report">
+      <h3>메뉴 특징</h3><p>크리스마스 트러플 치즈 버거는 네 가지 치즈와 매쉬드 포테이토로 만든 알리고에 트러플 랜치 소스를 더한 풍미 가득한 크리스마스 한정 메뉴입니다.</p>
+      <h3>가격 비교</h3><p>이 버거의 가격은 8,500원으로, 빅맥&#174;(5,700원)보다 2,800원(49.1%) 더 비쌉니다. 기존 빅맥&#174;을 즐기던 소비자에게는 가격 부담이 있을 수 있습니다.</p>
+      <h3>중량 비교</h3><p>중량은 268g으로 빅맥&#174;(223g)보다 45g(20.2%) 더 많습니다. 양이 조금 더 많은 버거를 원하시는 분들에게 적합할 수 있습니다.</p>
+      <h3>가성비 분석</h3><p>100g당 가격은 크리스마스 트러플 치즈 버거가 3,172원으로, 빅맥&#174;의 2,556원보다 24.1% 높습니다. 가격 증가율이 중량 증가율보다 커서, 중량 대비 가성비는 빅맥&#174;이 더 좋습니다.</p>
+      <h3>종합 평가</h3><p>특별한 맛과 경험을 원하신다면 크리스마스 트러플 치즈 버거가 적합하며, 경제성을 중시한다면 빅맥&#174;을 선택하는 것이 합리적입니다.</p>
+    </div>
+  </div>
+</article>
+<article class="card" data-brand="McDonalds">
+  <div class="photo"><img src="https://www.mcdonalds.co.kr/upload/2026/11/Corp_PC_VIEW_772x530_26%ED%95%AB%ED%8A%B8%EB%9F%AC%ED%94%8C%EC%B9%98%EC%A6%88%EB%B2%84%EA%B1%B0_EVM.png" alt="크리스마스 핫 트러플 치즈 버거" loading="lazy" referrerpolicy="no-referrer"></div>
+  <div class="body">
+    <p class="meta"><span class="brand brand-mcdonalds">맥도날드</span><span class="date">2026-11-26 출시</span></p>
+    <h2>크리스마스 핫 트러플 치즈 버거</h2>
+    <p class="official">향긋한 트러플 랜치 소스와 프랑스식 알리고에<br>매콤한 트러플 소스까지!<br>매콤하게 즐기는 크리스마스 한정 버거</p>
+    <dl class="stats">
+      <div><dt>가격 (매장가)</dt><dd>9,100원<small>빅맥&#174; 5,700원보다 3,400원(+59.6%) 비쌈</small></dd></div>
+      <div><dt>중량</dt><dd>278g<small>빅맥&#174; 223g보다 55g(+24.7%) 무거움</small></dd></div>
+      <div><dt>100g당 가격</dt><dd>3,273원<small>빅맥&#174; 2,556원 대비 +28.1%</small></dd></div>
+    </dl>
+    <div class="report">
+      <h3>메뉴 특징</h3><p>크리스마스 핫 트러플 치즈 버거는 향긋한 트러플 랜치 소스와 프랑스식 알리고, 매콤한 트러플 소스를 특징으로 하는 맥도날드의 크리스마스 한정 메뉴입니다.</p>
+      <h3>가격 비교</h3><p>이 버거의 가격은 9,100원으로, 빅맥&#174;(5,700원)보다 3,400원(59.6%) 더 비쌉니다. 이는 한 끼 식사 예산에 상당한 추가 부담을 줄 수 있습니다.</p>
+      <h3>중량 비교</h3><p>중량은 278g으로 빅맥&#174;(223g)보다 55g(24.7%) 더 많습니다. 양이 더 많은 만큼, 더 든든한 식사를 원하시는 분들께 적합할 수 있습니다.</p>
+      <h3>가성비 분석</h3><p>100g당 가격은 크리스마스 핫 트러플 치즈 버거가 3,273원으로, 빅맥&#174;의 2,556원보다 28.1% 높습니다. 가격 증가율이 중량 증가율보다 커서, 중량 대비 가성비는 빅맥&#174;이 더 좋습니다.</p>
+      <h3>종합 평가</h3><p>특별한 맛과 경험을 원하신다면 크리스마스 핫 트러플 치즈 버거가 적합할 수 있습니다. 그러나 식비와 중량 대비 가성비를 중시하신다면 빅맥&#174;이 더 합리적인 선택일 것입니다.</p>
+    </div>
+  </div>
+</article>
+<article class="card" data-brand="BurgerKing">
+  <div class="photo"><img src="https://mob-prd.burgerking.co.kr/images/menu/web/main/2026/11/12/c4d7d943-a652-421a-a9ad-634062d80b55.png" alt="오리지널스 브리티쉬 체다 에그" loading="lazy" referrerpolicy="no-referrer"></div>
+  <div class="body">
+    <p class="meta"><span class="brand brand-burgerking">버거킹</span><span class="date">2026-11-12 출시</span></p>
+    <h2>오리지널스 브리티쉬 체다 에그</h2>
+    <p class="official">150g 패티와 오버이지 에그, 베이컨 &amp; 체다 치즈를 버거킹 스타일로 조합한 브리티쉬 컨셉의 버거</p>
+    <dl class="stats">
+      <div><dt>가격 (매장가)</dt><dd>10,900원<small>와퍼 7,400원보다 3,500원(+47.3%) 비쌈</small></dd></div>
+      <div><dt>중량</dt><dd>338g<small>와퍼 286g보다 52g(+18.2%) 무거움</small></dd></div>
+      <div><dt>100g당 가격</dt><dd>3,225원<small>와퍼 2,587원 대비 +24.6%</small></dd></div>
+    </dl>
+    <div class="report">
+      <h3>메뉴 특징</h3><p>오리지널스 브리티쉬 체다 에그는 150g 패티, 오버이지 에그, 베이컨, 체다 치즈를 조합한 브리티쉬 컨셉의 버거입니다. 버거킹 스타일로 독특한 맛을 제공합니다.</p>
+      <h3>가격 비교</h3><p>가격은 10,900원으로, 와퍼(7,400원)보다 3,500원(47.3%) 높습니다. 와퍼를 즐기던 소비자에게는 가격 부담이 있을 수 있습니다.</p>
+      <h3>중량 비교</h3><p>중량은 338g으로 와퍼(286g)보다 52g(18.2%) 더 많습니다. 와퍼보다 약간 더 많은 양을 제공합니다.</p>
+      <h3>가성비 분석</h3><p>100g당 가격은 오리지널스 브리티쉬 체다 에그가 3,225원으로 와퍼(2,587원)보다 24.6% 높습니다. 가격 증가율이 중량 증가율보다 커, 중량 대비 가성비는 와퍼가 더 좋습니다.</p>
+      <h3>종합 평가</h3><p>더 많은 양과 독특한 맛을 원한다면 오리지널스 브리티쉬 체다 에그가 적합합니다. 그러나 식비와 가성비를 중시한다면 와퍼가 더 합리적인 선택입니다.</p>
+    </div>
+  </div>
+</article>
+<article class="card" data-brand="BurgerKing">
+  <div class="photo"><img src="https://mob-prd.burgerking.co.kr/images/menu/web/main/2026/10/29/fdc512d7-a16f-4e01-8105-6a577d4805c3.png" alt="쯔란로제 딥 치즈 크리스퍼" loading="lazy" referrerpolicy="no-referrer"></div>
+  <div class="body">
+    <p class="meta"><span class="brand brand-burgerking">버거킹</span><span class="date">2026-10-29 출시</span></p>
+    <h2>쯔란로제 딥 치즈 크리스퍼</h2>
+    <p class="official">쯔란로제 크리스퍼에 4가지 치즈를 더해 더 부드럽게</p>
+    <dl class="stats">
+      <div><dt>가격 (매장가)</dt><dd>7,200원<small>와퍼 7,400원보다 200원(-2.7%) 저렴</small></dd></div>
+      <div><dt>중량</dt><dd>288g<small>와퍼 286g보다 2g(+0.7%) 무거움</small></dd></div>
+      <div><dt>100g당 가격</dt><dd>2,500원<small>와퍼 2,587원 대비 -3.4%</small></dd></div>
+    </dl>
+    <div class="report">
+      <h3>메뉴 특징</h3><p>쯔란로제 딥 치즈 크리스퍼는 쯔란로제 크리스퍼에 4가지 치즈를 더해 부드러움을 강조한 버거킹의 신메뉴입니다.</p>
+      <h3>가격 비교</h3><p>쯔란로제 딥 치즈 크리스퍼의 가격은 7,200원으로, 와퍼(7,400원)보다 200원(2.7%) 저렴합니다. 가격 부담이 적어 가성비를 고려하는 소비자에게 매력적일 수 있습니다.</p>
+      <h3>중량 비교</h3><p>중량은 288g으로 와퍼(286g)보다 2g(0.7%) 더 많습니다. 양의 차이는 거의 없으므로, 중량보다는 다른 요소를 고려해 선택하는 것이 좋습니다.</p>
+      <h3>가성비 분석</h3><p>100g당 가격은 쯔란로제 딥 치즈 크리스퍼가 2,500원, 와퍼가 2,587원으로 쯔란로제 딥 치즈 크리스퍼가 3.4% 저렴합니다. 가격 대비 중량의 경제성이 높아 가성비를 중시하는 소비자에게 적합합니다.</p>
+      <h3>종합 평가</h3><p>가성비와 약간의 가격 절감을 원하신다면 쯔란로제 딥 치즈 크리스퍼가 좋은 선택입니다. 반면, 와퍼의 익숙한 맛을 선호하신다면 와퍼를 선택하는 것이 합리적입니다.</p>
+    </div>
+  </div>
+</article>
+<article class="card" data-brand="BurgerKing">
+  <div class="photo"><img src="https://mob-prd.burgerking.co.kr/images/menu/web/main/2026/10/29/b0cfe423-69ab-4463-8e19-b85d7b27ed5f.png" alt="쯔란로제 크리스퍼" loading="lazy" referrerpolicy="no-referrer"></div>
+  <div class="body">
+    <p class="meta"><span class="brand brand-burgerking">버거킹</span><span class="date">2026-10-29 출시</span></p>
+    <h2>쯔란로제 크리스퍼</h2>
+    <p class="official">톡쏘는 쯔란과 부드러운 로제의 극적 만남</p>
+    <dl class="stats">
+      <div><dt>가격 (매장가)</dt><dd>6,200원<small>와퍼 7,400원보다 1,200원(-16.2%) 저렴</small></dd></div>
+      <div><dt>중량</dt><dd>233g<small>와퍼 286g보다 53g(-18.5%) 가벼움</small></dd></div>
+      <div><dt>100g당 가격</dt><dd>2,661원<small>와퍼 2,587원 대비 +2.8%</small></dd></div>
+    </dl>
+    <div class="report">
+      <h3>메뉴 특징</h3><p>쯔란로제 크리스퍼는 &#39;톡쏘는 쯔란과 부드러운 로제의 극적 만남&#39;을 강조한 버거킹의 신메뉴입니다.</p>
+      <h3>가격 비교</h3><p>쯔란로제 크리스퍼는 6,200원으로 와퍼(7,400원)보다 1,200원(16.2%) 저렴합니다. 가격 면에서 부담이 덜한 선택입니다.</p>
+      <h3>중량 비교</h3><p>중량은 233g으로 와퍼(286g)보다 53g(18.5%) 적습니다. 양이 중요하다면 와퍼가 더 적합할 수 있습니다.</p>
+      <h3>가성비 분석</h3><p>100g당 가격은 쯔란로제 크리스퍼가 2,661원, 와퍼가 2,587원으로 쯔란로제 크리스퍼가 2.8% 높습니다. 가격 대비 중량을 고려하면 와퍼가 더 경제적입니다.</p>
+      <h3>종합 평가</h3><p>가격을 절약하면서 새로운 맛을 경험하고 싶다면 쯔란로제 크리스퍼가 적합합니다. 반면, 중량 대비 가성비를 중시한다면 와퍼를 선택하는 것이 합리적입니다.</p>
+    </div>
+  </div>
+</article>
+<article class="card" data-brand="Lotteria">
+  <div class="photo"><img src="https://img.lotteeatz.com/upload/product/2026/11/17/20261117133922418_0.png/dims/resize/x214/optimize" alt="무신사 무진장 스모키 더블비프" loading="lazy" referrerpolicy="no-referrer"></div>
+  <div class="body">
+    <p class="meta"><span class="brand brand-lotteria">롯데리아</span></p>
+    <h2>무신사 무진장 스모키 더블비프</h2>
+    <p class="official">든든한 더블패티 구성에 은은한 스모키향의 훈연 특제소스로 풍부한 맛을 더한 무진장 더블 비프 버거</p>
+    <dl class="stats">
+      <div><dt>가격</dt><dd>7,900원<small>리아 불고기 5,100원보다 2,800원(+54.9%) 비쌈</small></dd></div>
+      <div><dt>중량</dt><dd>232g<small>리아 불고기 192g보다 40g(+20.8%) 무거움</small></dd></div>
+      <div><dt>100g당 가격</dt><dd>3,405원<small>리아 불고기 2,656원 대비 +28.2%</small></dd></div>
+    </dl>
+    <div class="report">
+      <h3>메뉴 특징</h3><p>무신사 무진장 스모키 더블비프는 든든한 더블패티와 은은한 스모키향의 훈연 특제소스로 풍부한 맛을 강조한 롯데리아의 신메뉴입니다.</p>
+      <h3>가격 비교</h3><p>가격은 7,900원으로 리아 불고기(5,100원)보다 2,800원(54.9%) 더 비쌉니다. 기존 메뉴 대비 상당한 가격 상승이 있어 예산을 고려해야 합니다.</p>
+      <h3>중량 비교</h3><p>중량은 232g으로 리아 불고기(192g)보다 40g(20.8%) 더 많습니다. 평소 리아 불고기의 양이 부족했던 소비자에게는 더 만족스러운 선택이 될 수 있습니다.</p>
+      <h3>가성비 분석</h3><p>100g당 가격은 무신사 무진장 스모키 더블비프가 3,405원, 리아 불고기가 2,656원으로, 신메뉴가 28.2% 높습니다. 가격 증가율이 중량 증가율보다 커서, 추가 비용만큼 양이 늘어나지는 않습니다. 양을 중시한다면 리아 불고기가 더 경제적입니다.</p>
+      <h3>종합 평가</h3><p>더 많은 양과 새로운 맛을 경험하고 싶다면 무신사 무진장 스모키 더블비프를, 비용과 양의 경제성을 중시한다면 리아 불고기를 선택하는 것이 합리적입니다.</p>
+    </div>
+  </div>
+</article>
+<article class="card" data-brand="Lotteria">
+  <div class="photo"><img src="https://img.lotteeatz.com/upload/product/2026/11/17/20261117134455578_0.png/dims/resize/x214/optimize" alt="무신사무진장 스모키치킨비프" loading="lazy" referrerpolicy="no-referrer"></div>
+  <div class="body">
+    <p class="meta"><span class="brand brand-lotteria">롯데리아</span></p>
+    <h2>무신사무진장 스모키치킨비프</h2>
+    <p class="official">든든한 더블패티 구성에 은은한 스모키향의 훈연 특제소스로 풍부한 맛을 더한 무진장 비프&amp;치킨 버거</p>
+    <dl class="stats">
+      <div><dt>가격</dt><dd>9,700원<small>리아 불고기 5,100원보다 4,600원(+90.2%) 비쌈</small></dd></div>
+      <div><dt>중량</dt><dd>285g<small>리아 불고기 192g보다 93g(+48.4%) 무거움</small></dd></div>
+      <div><dt>100g당 가격</dt><dd>3,404원<small>리아 불고기 2,656원 대비 +28.1%</small></dd></div>
+    </dl>
+    <div class="report">
+      <h3>메뉴 특징</h3><p>무신사무진장 스모키치킨비프는 든든한 더블패티와 은은한 스모키향의 훈연 특제소스로 풍부한 맛을 더한 롯데리아의 신메뉴입니다.</p>
+      <h3>가격 비교</h3><p>이 메뉴는 9,700원으로, 리아 불고기(5,100원)보다 4,600원(90.2%) 더 비쌉니다. 기존에 리아 불고기를 드셨던 소비자라면 가격 부담이 클 수 있습니다.</p>
+      <h3>중량 비교</h3><p>중량은 285g으로 리아 불고기(192g)보다 93g(48.4%) 더 많으며, 총중량은 약 1.48배입니다. 더 많은 양을 원하는 소비자에게 적합할 수 있습니다.</p>
+      <h3>가성비 분석</h3><p>100g당 가격은 무신사무진장 스모키치킨비프가 3,404원, 리아 불고기가 2,656원으로, 신메뉴가 28.1% 높습니다. 가격 증가율이 중량 증가율보다 커서, 추가 비용만큼 양이 늘어나지는 않습니다. 중량 대비 가성비를 고려한다면 리아 불고기가 더 경제적입니다.</p>
+      <h3>종합 평가</h3><p>더 많은 양과 새로운 맛을 경험하고 싶다면 무신사무진장 스모키치킨비프를, 식비와 중량 대비 가성비를 중시한다면 리아 불고기를 선택하는 것이 합리적입니다.</p>
+    </div>
+  </div>
+</article>
+</main>
+<footer>
+<p>가격과 중량은 수집한 시점의 단품 기준이며 매장과 시기에 따라 다를 수 있습니다.</p>
+<p>분석 글은 수집한 수치와 공식 설명을 바탕으로 AI가 작성했습니다. 메뉴 이미지와 설명의 출처는 각 브랜드 공식 사이트입니다.</p>
+<p>마지막 보고서 작성 2026-12-14 04:43</p>
+</footer>
+<script>
+document.querySelectorAll('.filters button').forEach(function (button) {
+  button.addEventListener('click', function () {
+    var brand = button.getAttribute('data-filter');
+    document.querySelectorAll('.filters button').forEach(function (other) { other.classList.toggle('on', other === button); });
+    document.querySelectorAll('.card').forEach(function (card) { card.hidden = brand !== '' && card.getAttribute('data-brand') !== brand; });
+  });
+});
+</script>
+</body>
+</html>

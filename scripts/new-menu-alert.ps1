@@ -55,3 +55,28 @@ Write-Output ("Menu alert status: {0}; new candidates: {1}; pending: {2}; ending
 if (-not [string]::IsNullOrWhiteSpace($result.Message)) {
     Write-Output $result.Message
 }
+
+# The alert above is already recorded as sent. Subscribers get the same new-menu message once;
+# a delivery problem here must not fail the alert or cause it to be sent again.
+if ($result.Status -eq 'Sent' -and -not [string]::IsNullOrWhiteSpace($result.NewMenuMessage)) {
+    try {
+        Import-Module (Join-Path $PSScriptRoot 'TelegramSubscribers.psm1') -Force
+        $settings = Get-TelegramSettings -ProjectRoot $projectRoot
+        $token = if ([string]::IsNullOrWhiteSpace($TelegramBotToken)) { $settings.Token } else { $TelegramBotToken }
+        $ownerChatId = if ([string]::IsNullOrWhiteSpace($TelegramChatId)) { $settings.ChatId } else { $TelegramChatId }
+        $lock = Open-TelegramStateLock -StateDirectory $StateDirectory -WaitSeconds 30
+        try {
+            $queued = Add-TelegramBroadcast -StateDirectory $StateDirectory -Message $result.NewMenuMessage `
+                -OwnerChatId $ownerChatId -SiteUrl $settings.SiteUrl -Now $Now
+            $delivery = Send-TelegramBroadcasts -StateDirectory $StateDirectory -BotToken $token -Now $Now
+            Write-Output ("Subscriber alerts: queued {0}; sent {1}; waiting {2}" -f `
+                $queued, $delivery.SentCount, $delivery.PendingCount)
+        }
+        finally {
+            $lock.Dispose()
+        }
+    }
+    catch {
+        Write-Warning "Subscriber alerts were not completed: $($_.Exception.Message)"
+    }
+}
