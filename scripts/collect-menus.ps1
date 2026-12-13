@@ -347,6 +347,35 @@ try {
     }
 
     if (-not $DisableNewMenuAlert -and $successfulMenuOutputs.Count -gt 0) {
+        # Reports read their targets from menu-content.csv, so save today's new and representative
+        # menus with the official description and image URL already merged into the collected CSVs.
+        try {
+            Write-RunLog 'Saving official descriptions and image URLs for new menus.'
+            $contentRows = [System.Collections.Generic.List[object]]::new()
+            foreach ($brand in @($successfulMenuOutputs.Keys)) {
+                foreach ($row in @(Get-MenuContentReport -Path $successfulMenuOutputs[$brand] `
+                        -Brand $brand -Now $runTime -RecentDays $NewMenuRecentDays)) {
+                    $contentRows.Add($row)
+                }
+            }
+            $null = Save-MenuContentReport -StateDirectory $AlertStateDirectory `
+                -Rows @($contentRows) -Brands @($successfulMenuOutputs.Keys)
+            Write-RunLog ("Menu content saved: new {0}; representative {1}" -f `
+                @($contentRows | Where-Object Role -eq 'New').Count, `
+                @($contentRows | Where-Object Role -eq 'Representative').Count)
+            foreach ($row in @($contentRows | Where-Object ContentStatus -eq 'Missing')) {
+                Write-RunLog -Level WARN -Message `
+                    "Official description or image URL is missing: $($row.Brand)/$($row.Name)"
+            }
+        }
+        catch {
+            $message = "Menu content save failed: $($_.Exception.Message)"
+            $failures.Add($message)
+            Write-RunLog -Level ERROR -Message $message
+        }
+    }
+
+    if (-not $DisableNewMenuAlert -and $successfulMenuOutputs.Count -gt 0) {
         try {
             Write-RunLog 'Generating reports for collected menus with complete prices and weights.'
             $reportOutput = @(& (Join-Path $PSScriptRoot 'generate-new-menu-reports.ps1') `
