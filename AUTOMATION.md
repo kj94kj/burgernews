@@ -499,12 +499,12 @@ NEW 메뉴와 대표메뉴만 조회하며, 기존 설명이 있고 이름·이�
 
 ## 웹 페이지 (`scripts/build-site.ps1`)
 
-보고서 생성 다음에 실행한다. `artifacts/reports/menus/index.json`에 연결된 정상(`success`) 보고서만 읽어
+보고서 생성 다음에 실행한다. `state/menu-content.csv`에 지금 신메뉴(`Role=New`)로 저장된 메뉴 중 `artifacts/reports/menus/index.json`에 연결된 정상(`success`) 보고서만 읽어
 `docs/index.html` 한 파일을 만든다. 메뉴마다 공식 이미지 URL, 공식 설명, 가격, 중량, 100g당 가격,
 대표 메뉴 대비 차이, 보고서 다섯 항목을 보여준다. 수치는 `report.json`에 저장된 값을 그대로 쓰며
 다시 계산하거나 검색하지 않는다. 출시일은 `state/menu-records.csv`에서 읽는다. 가격 출처 URL은 표시하지 않는다.
 이미지는 내려받지 않고 공식 URL을 그대로 참조한다. 입력이 같으면 같은 파일이 나온다.
-`docs` 폴더의 다른 파일은 건드리지 않는다.
+`docs` 폴더의 다른 파일은 건드리지 않는다. 신메뉴 목록에서 빠진 메뉴는 카드만 빠지고 보고서 파일은 지우지 않는다.
 
 알림 신청 버튼은 `https://t.me/<봇 이름>?start=web`으로 연결한다. 봇 이름은 `TELEGRAM_BOT_USERNAME`
 (환경 변수 또는 `.env`)을 먼저 쓰고, 없으면 봇 토큰으로 `getMe`를 한 번 호출해 `state/telegram-bot.json`에

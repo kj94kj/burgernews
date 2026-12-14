@@ -40,6 +40,9 @@ try {
     [IO.File]::WriteAllText((Join-Path $reports 'index.json'), ($index | ConvertTo-Json -Depth 6), $utf8)
     '"Brand","Key","ReleaseDate"', '"BurgerKing","sample","2026-11-20T00:00:00.0000000"' |
         Set-Content -LiteralPath (Join-Path $state 'menu-records.csv') -Encoding UTF8
+    $contentPath = Join-Path $state 'menu-content.csv'
+    '"Brand","Key","Role"', '"BurgerKing","sample","New"', '"BurgerKing","other","New"', '"BurgerKing","base","Representative"' |
+        Set-Content -LiteralPath $contentPath -Encoding UTF8
 
     $builder = Join-Path (Split-Path -Parent $PSScriptRoot) 'build-site.ps1'
     $arguments = @{ StateDirectory = $state; ReportDirectory = $reports; OutputDirectory = $site; SkipTelegramLookup = $true }
@@ -57,6 +60,7 @@ try {
     Assert-Contains $html '기준버거 1,900원 대비 +72.3%'
     Assert-Contains $html '<h3>종합 평가</h3><p>종합 본문</p>'
     Assert-Contains $html 'href="https://t.me/sample_news_bot?start=web"'
+    Assert-Contains $html "텔레그램에서 'START BOT'을 눌러 주세요. 다음 날 오전 7시에 구독 확인 메시지가 오고"
     Assert-Contains $html '마지막 보고서 작성 2026-12-01'
     Assert-NotContains $html '검토 대상'
     Assert-NotContains $html 'private-source'
@@ -76,6 +80,18 @@ try {
     } else {
         Assert-NotContains $html 't.me/'
     }
+
+    # A menu that is no longer saved as new loses its card, but its report file is kept.
+    '"Brand","Key","Role"', '"BurgerKing","base","Representative"' |
+        Set-Content -LiteralPath $contentPath -Encoding UTF8
+    $null = & $builder @arguments -TelegramBotUsername 'sample_news_bot'
+    $html = [IO.File]::ReadAllText((Join-Path $site 'index.html'), $utf8)
+    Assert-NotContains $html '샘플 &lt;버거&gt;'
+    Assert-Contains $html '아직 보여줄 신메뉴 보고서가 없습니다.'
+    if (-not (Test-Path -LiteralPath (Join-Path $reports 'BurgerKing/a/report.json'))) { throw 'Report file was removed.' }
+    '"Brand","Key","Role"', '"BurgerKing","sample","New"' | Set-Content -LiteralPath $contentPath -Encoding UTF8
+    $null = & $builder @arguments -TelegramBotUsername 'sample_news_bot'
+    Assert-Contains ([IO.File]::ReadAllText((Join-Path $site 'index.html'), $utf8)) '샘플 &lt;버거&gt;'
 
     # No reports yet.
     Remove-Item -LiteralPath (Join-Path $reports 'index.json') -Force

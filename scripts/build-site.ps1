@@ -81,10 +81,24 @@ if (Test-Path -LiteralPath $recordPath -PathType Leaf) {
     }
 }
 
+# Only menus the daily run currently has saved as new are shown. A menu that leaves
+# menu-content.csv loses its card; its report files stay where they are.
+$currentNew = @{}
+$contentPath = Join-Path $StateDirectory 'menu-content.csv'
+if (Test-Path -LiteralPath $contentPath -PathType Leaf) {
+    foreach ($row in @(Import-Csv -LiteralPath $contentPath -Encoding UTF8 | Where-Object Role -eq 'New')) {
+        $currentNew[('{0}|{1}' -f $row.Brand, $row.Key)] = $true
+    }
+}
+else {
+    Write-Warning "Saved new-menu list not found, so no menu is shown: $contentPath"
+}
+
 $menus = @()
 $latestReport = [datetime]::MinValue
 foreach ($entry in $results) {
-    $relative = [string](Get-Field $entry 'publishedReport')
+    if (-not $currentNew.ContainsKey([string](Get-Field $entry 'menuKey'))) { continue }
+    $relative =[string](Get-Field $entry 'publishedReport')
     if ([string]::IsNullOrWhiteSpace($relative)) { continue }
     $reportPath = Join-Path $ReportDirectory $relative
     if (-not (Test-Path -LiteralPath $reportPath -PathType Leaf)) { continue }
@@ -198,7 +212,7 @@ $botUsername = Get-TelegramBotUsername -StateDirectory $StateDirectory -Configur
     -BotToken $settings.Token -SkipLookup:$SkipTelegramLookup
 $subscribe = ''
 if ($botUsername) {
-    $subscribe = '<a class="subscribe" href="https://t.me/{0}?start=web" target="_blank" rel="noopener">텔레그램으로 신메뉴 알림 받기</a><p class="hint">텔레그램에서 시작 버튼을 누르면 가입됩니다. 해지는 /stop 입니다.</p>' -f $botUsername
+    $subscribe = '<a class="subscribe" href="https://t.me/{0}?start=web" target="_blank" rel="noopener">텔레그램으로 신메뉴 알림 받기</a><p class="hint">버튼을 누르고 텔레그램에서 ''START BOT''을 눌러 주세요. 다음 날 오전 7시에 구독 확인 메시지가 오고, 이후 신메뉴가 나오면 알림을 보내 드려요. 그만 받으려면 /stop을 보내 주세요.</p>' -f $botUsername
 }
 else {
     Write-Warning 'Telegram bot username is unknown, so the page was built without the subscribe button.'
