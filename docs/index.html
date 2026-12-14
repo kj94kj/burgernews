@@ -52,6 +52,7 @@ footer p { margin:0 0 4px; }
 <p>맥도날드·버거킹·롯데리아 신메뉴를 각 브랜드 대표 메뉴와 비교합니다.</p>
 <a class="subscribe" href="https://t.me/burgernews_bot?start=web" target="_blank" rel="noopener">텔레그램으로 신메뉴 알림 받기</a><p class="hint">버튼을 누르고 텔레그램에서 'START BOT'을 눌러 주세요. 다음 날 오전 7시에 구독 확인 메시지가 오고, 이후 신메뉴가 나오면 알림을 보내 드려요. 그만 받으려면 /stop을 보내 주세요.</p>
 </header>
+<div id="content">
 <nav class="filters" aria-label="브랜드"><button type="button" class="on" data-filter="">전체</button><button type="button" data-filter="McDonalds">맥도날드</button><button type="button" data-filter="BurgerKing">버거킹</button><button type="button" data-filter="Lotteria">롯데리아</button></nav>
 <main>
 <article class="card" data-brand="BurgerKing">
@@ -175,19 +176,34 @@ footer p { margin:0 0 4px; }
   </div>
 </article>
 </main>
+</div>
 <footer>
 <p>가격과 중량은 수집한 시점의 단품 기준이며 매장과 시기에 따라 다를 수 있습니다.</p>
 <p>분석 글은 수집한 수치와 공식 설명을 바탕으로 AI가 작성했습니다. 메뉴 이미지와 설명의 출처는 각 브랜드 공식 사이트입니다.</p>
-<p>마지막 보고서 작성 2026-12-14 04:43</p>
+<div id="updated"><p>마지막 보고서 작성 2026-12-14 04:43</p></div>
 </footer>
 <script>
-document.querySelectorAll('.filters button').forEach(function (button) {
-  button.addEventListener('click', function () {
-    var brand = button.getAttribute('data-filter');
-    document.querySelectorAll('.filters button').forEach(function (other) { other.classList.toggle('on', other === button); });
-    document.querySelectorAll('.card').forEach(function (card) { card.hidden = brand !== '' && card.getAttribute('data-brand') !== brand; });
-  });
+document.addEventListener('click', function (event) {
+  var button = event.target.closest ? event.target.closest('.filters button') : null;
+  if (!button) { return; }
+  var brand = button.getAttribute('data-filter');
+  document.querySelectorAll('.filters button').forEach(function (other) { other.classList.toggle('on', other === button); });
+  document.querySelectorAll('.card').forEach(function (card) { card.hidden = brand !== '' && card.getAttribute('data-brand') !== brand; });
 });
+(function (config) {
+  if (!config || !window.fetch) { return; }
+  var headers = { apikey: config.key };
+  if (config.key.indexOf('eyJ') === 0) { headers.Authorization = 'Bearer ' + config.key; }
+  fetch(config.url + '/rest/v1/site_snapshot?id=eq.current&select=payload', { headers: headers })
+    .then(function (response) { return response.ok ? response.json() : Promise.reject(); })
+    .then(function (rows) {
+      var payload = rows && rows[0] && rows[0].payload;
+      if (!payload || payload.version !== 1 || typeof payload.contentHtml !== 'string') { return; }
+      document.getElementById('content').innerHTML = payload.contentHtml;
+      document.getElementById('updated').innerHTML = typeof payload.updatedHtml === 'string' ? payload.updatedHtml : '';
+    })
+    .catch(function () {});
+})({"url":"https://wqwvdiaonddcgobhyafz.supabase.co","key":"sb_publishable_Jgxk8KiDJXUe4Gv4cgLZoQ_YW3SnRb-"});
 </script>
 </body>
 </html>

@@ -45,7 +45,7 @@ try {
         Set-Content -LiteralPath $contentPath -Encoding UTF8
 
     $builder = Join-Path (Split-Path -Parent $PSScriptRoot) 'build-site.ps1'
-    $arguments = @{ StateDirectory = $state; ReportDirectory = $reports; OutputDirectory = $site; SkipTelegramLookup = $true }
+    $arguments = @{ StateDirectory = $state; ReportDirectory = $reports; OutputDirectory = $site; SkipTelegramLookup = $true; NoSupabase = $true }
     $null = & $builder @arguments -TelegramBotUsername 'sample_news_bot'
     $html = [IO.File]::ReadAllText((Join-Path $site 'index.html'), $utf8)
 
@@ -92,6 +92,39 @@ try {
     '"Brand","Key","Role"', '"BurgerKing","sample","New"' | Set-Content -LiteralPath $contentPath -Encoding UTF8
     $null = & $builder @arguments -TelegramBotUsername 'sample_news_bot'
     Assert-Contains ([IO.File]::ReadAllText((Join-Path $site 'index.html'), $utf8)) '샘플 &lt;버거&gt;'
+
+    # Supabase: the cards are uploaded with the secret key; the page only ever gets the publishable key.
+    Assert-Contains ([IO.File]::ReadAllText((Join-Path $site 'index.html'), $utf8)) '})(null);'
+    $captured = @{}
+    $invoker = { param($Uri, $Headers, $Body) $captured.Uri = $Uri; $captured.Headers = $Headers; $captured.Body = $Body }.GetNewClosure()
+    $online = @{ StateDirectory = $state; ReportDirectory = $reports; OutputDirectory = $site; SkipTelegramLookup = $true
+        TelegramBotUsername = 'sample_news_bot'; SupabaseUrl = 'https://sample.supabase.co/'
+        SupabasePublishableKey = 'sb_publishable_sample'; SupabaseSecretKey = 'sb_secret_sample'; SupabaseInvoker = $invoker }
+    $output = @(& $builder @online)
+    $html = [IO.File]::ReadAllText((Join-Path $site 'index.html'), $utf8)
+    Assert-Contains $html '})({"url":"https://sample.supabase.co","key":"sb_publishable_sample"});'
+    Assert-NotContains $html 'sb_secret_sample'
+    Assert-Contains $html '샘플 &lt;버거&gt;'
+    if (($output -join "`n") -match 'sb_secret_sample') { throw 'Secret key was printed.' }
+    if ($captured.Uri -ne 'https://sample.supabase.co/rest/v1/site_snapshot?on_conflict=id') { throw "Unexpected upload address: $($captured.Uri)" }
+    if ($captured.Headers.apikey -ne 'sb_secret_sample') { throw 'Upload must use the secret key.' }
+    if ($captured.Headers.ContainsKey('Authorization')) { throw 'New secret keys must not go in the Authorization header.' }
+    $sent = @([Text.Encoding]::UTF8.GetString($captured.Body) | ConvertFrom-Json)
+    if ($sent.Count -ne 1 -or $sent[0].id -ne 'current' -or $sent[0].payload.version -ne 1) { throw 'Unexpected upload body.' }
+    Assert-Contains ([string]$sent[0].payload.contentHtml) '샘플 &lt;버거&gt;'
+    Assert-Contains ([string]$sent[0].payload.contentHtml) '9,100원'
+    Assert-Contains ([string]$sent[0].payload.updatedHtml) '마지막 보고서 작성 2026-12-01'
+
+    # A failed upload is reported without the key, and the page file is still written.
+    $online.SupabaseInvoker = { throw 'refused sb_secret_sample' }
+    $failure = ''
+    try { $null = & $builder @online } catch { $failure = $_.Exception.Message }
+    if ($failure -notlike 'Supabase upload failed*' -or $failure -match 'sb_secret_sample') { throw "Unexpected failure text: $failure" }
+    $online.SupabaseInvoker = $invoker
+    $online.SupabasePublishableKey = 'sb_secret_sample'
+    $failure = ''
+    try { $null = & $builder @online } catch { $failure = $_.Exception.Message }
+    if (-not $failure) { throw 'A secret key must never be accepted as the page key.' }
 
     # No reports yet.
     Remove-Item -LiteralPath (Join-Path $reports 'index.json') -Force

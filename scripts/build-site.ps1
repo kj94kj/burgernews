@@ -4,7 +4,12 @@ param(
     [string]$ReportDirectory,
     [string]$OutputDirectory,
     [string]$TelegramBotUsername,
-    [switch]$SkipTelegramLookup
+    [switch]$SkipTelegramLookup,
+    [string]$SupabaseUrl,
+    [string]$SupabasePublishableKey,
+    [string]$SupabaseSecretKey,
+    [switch]$NoSupabase,
+    [scriptblock]$SupabaseInvoker
 )
 
 # Builds one static page from the saved reports. It only reads what earlier steps stored:
@@ -18,6 +23,29 @@ if ([string]::IsNullOrWhiteSpace($StateDirectory)) { $StateDirectory = Join-Path
 if ([string]::IsNullOrWhiteSpace($ReportDirectory)) { $ReportDirectory = Join-Path $projectRoot 'artifacts/reports/menus' }
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) { $OutputDirectory = Join-Path $projectRoot 'docs' }
 Import-Module (Join-Path $PSScriptRoot 'TelegramSubscribers.psm1') -Force
+
+function Get-ProjectSetting([string[]]$Names) {
+    # First name wins. Process environment, then the user's environment, then the project .env file.
+    foreach ($name in $Names) {
+        foreach ($scope in @('Process', 'User')) {
+            $value = [Environment]::GetEnvironmentVariable($name, $scope)
+            if (-not [string]::IsNullOrWhiteSpace($value)) { return $value.Trim() }
+        }
+    }
+    $path = Join-Path $projectRoot '.env'
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        $lines = @(Get-Content -LiteralPath $path -Encoding UTF8)
+        foreach ($name in $Names) {
+            foreach ($line in $lines) {
+                if ($line -match ('^\s*(?:export\s+)?' + [regex]::Escape($name) + '\s*=\s*(.*?)\s*$')) {
+                    $value = $matches[1].Trim().Trim('"').Trim("'")
+                    if ($value) { return $value }
+                }
+            }
+        }
+    }
+    return ''
+}
 
 function ConvertTo-Html([object]$Value) {
     return [Net.WebUtility]::HtmlEncode([string]$Value)
@@ -231,6 +259,32 @@ $content = if ($menus.Count -gt 0) {
 }
 
 $updatedLine = if ($latestReport -gt [datetime]::MinValue) { '<p>마지막 보고서 작성 {0}</p>' -f $latestReport.ToString('yyyy-MM-dd HH:mm') } else { '' }
+
+# With Supabase configured, the daily run uploads the cards and the published page loads them,
+# so the site follows the current new menus without a new commit. The cards written into the
+# file stay as the fallback. The secret key is used only for the upload and never written out.
+if (-not $NoSupabase) {
+    if (-not $SupabaseUrl) { $SupabaseUrl = Get-ProjectSetting @('SUPABASE_URL') }
+    if (-not $SupabasePublishableKey) { $SupabasePublishableKey = Get-ProjectSetting @('SUPABASE_PUBLISHABLE_KEY', 'SUPABASE_ANON_KEY') }
+    if (-not $SupabaseSecretKey) { $SupabaseSecretKey = Get-ProjectSetting @('SUPABASE_SECRET_KEY', 'SUPABASE_SERVICE_ROLE_KEY') }
+}
+$SupabaseUrl = ([string]$SupabaseUrl).Trim().TrimEnd('/')
+$supabaseReady = -not $NoSupabase -and $SupabaseUrl -and $SupabasePublishableKey
+if ($supabaseReady -and $SupabaseUrl -notmatch '^(https://[A-Za-z0-9.-]+|http://(localhost|127\.0\.0\.1)(:\d+)?)$') {
+    throw 'SUPABASE_URL must look like https://<project>.supabase.co'
+}
+if ($supabaseReady -and $SupabasePublishableKey -eq $SupabaseSecretKey) {
+    throw 'SUPABASE_PUBLISHABLE_KEY and SUPABASE_SECRET_KEY are the same. The page must only get the publishable key.'
+}
+if ($supabaseReady -and $SupabasePublishableKey -notmatch '^[A-Za-z0-9._-]+$') {
+    throw 'SUPABASE_PUBLISHABLE_KEY contains unexpected characters.'
+}
+if ($supabaseReady -and $SupabasePublishableKey -match '^sb_secret_') {
+    throw 'SUPABASE_PUBLISHABLE_KEY holds a secret key. The page must only get the publishable key.'
+}
+$supabaseConfig = if ($supabaseReady) {
+    ConvertTo-Json -Compress -InputObject ([ordered]@{ url = $SupabaseUrl; key = [string]$SupabasePublishableKey })
+} else { 'null' }
 $html = @"
 <!DOCTYPE html>
 <html lang="ko">
@@ -286,20 +340,36 @@ footer p { margin:0 0 4px; }
 <p>맥도날드·버거킹·롯데리아 신메뉴를 각 브랜드 대표 메뉴와 비교합니다.</p>
 $subscribe
 </header>
+<div id="content">
 $content
+</div>
 <footer>
 <p>가격과 중량은 수집한 시점의 단품 기준이며 매장과 시기에 따라 다를 수 있습니다.</p>
 <p>분석 글은 수집한 수치와 공식 설명을 바탕으로 AI가 작성했습니다. 메뉴 이미지와 설명의 출처는 각 브랜드 공식 사이트입니다.</p>
-$updatedLine
+<div id="updated">$updatedLine</div>
 </footer>
 <script>
-document.querySelectorAll('.filters button').forEach(function (button) {
-  button.addEventListener('click', function () {
-    var brand = button.getAttribute('data-filter');
-    document.querySelectorAll('.filters button').forEach(function (other) { other.classList.toggle('on', other === button); });
-    document.querySelectorAll('.card').forEach(function (card) { card.hidden = brand !== '' && card.getAttribute('data-brand') !== brand; });
-  });
+document.addEventListener('click', function (event) {
+  var button = event.target.closest ? event.target.closest('.filters button') : null;
+  if (!button) { return; }
+  var brand = button.getAttribute('data-filter');
+  document.querySelectorAll('.filters button').forEach(function (other) { other.classList.toggle('on', other === button); });
+  document.querySelectorAll('.card').forEach(function (card) { card.hidden = brand !== '' && card.getAttribute('data-brand') !== brand; });
 });
+(function (config) {
+  if (!config || !window.fetch) { return; }
+  var headers = { apikey: config.key };
+  if (config.key.indexOf('eyJ') === 0) { headers.Authorization = 'Bearer ' + config.key; }
+  fetch(config.url + '/rest/v1/site_snapshot?id=eq.current&select=payload', { headers: headers })
+    .then(function (response) { return response.ok ? response.json() : Promise.reject(); })
+    .then(function (rows) {
+      var payload = rows && rows[0] && rows[0].payload;
+      if (!payload || payload.version !== 1 || typeof payload.contentHtml !== 'string') { return; }
+      document.getElementById('content').innerHTML = payload.contentHtml;
+      document.getElementById('updated').innerHTML = typeof payload.updatedHtml === 'string' ? payload.updatedHtml : '';
+    })
+    .catch(function () {});
+})($supabaseConfig);
 </script>
 </body>
 </html>
@@ -316,3 +386,42 @@ $noJekyll = Join-Path $OutputDirectory '.nojekyll'
 if (-not (Test-Path -LiteralPath $noJekyll)) { [IO.File]::WriteAllText($noJekyll, '', $utf8) }
 
 Write-Output ('Site built: {0}; menus: {1}; subscribe button: {2}' -f $indexHtml, $menus.Count, [bool]$botUsername)
+
+if (-not $supabaseReady) {
+    if (-not $NoSupabase) { Write-Output 'Supabase is not configured: the page shows only the cards written into the file.' }
+    return
+}
+if (-not $SupabaseSecretKey) {
+    Write-Warning 'SUPABASE_SECRET_KEY is not configured, so the cards were not uploaded.'
+    return
+}
+$snapshot = [ordered]@{
+    id = 'current'
+    payload = [ordered]@{ version = 1; menuCount = $menus.Count; contentHtml = $content; updatedHtml = $updatedLine }
+    updated_at = [DateTimeOffset]::Now.ToString('o')
+}
+$body = $utf8.GetBytes((ConvertTo-Json -Compress -Depth 5 -InputObject @($snapshot)))
+$uploadUri = $SupabaseUrl + '/rest/v1/site_snapshot?on_conflict=id'
+$uploadHeaders = @{ apikey = $SupabaseSecretKey; Prefer = 'resolution=merge-duplicates,return=minimal' }
+# Legacy service_role keys are JWTs and also go in the Authorization header; new secret keys do not.
+if ($SupabaseSecretKey -like 'eyJ*') { $uploadHeaders.Authorization = 'Bearer ' + $SupabaseSecretKey }
+try {
+    if ($null -ne $SupabaseInvoker) {
+        & $SupabaseInvoker $uploadUri $uploadHeaders $body
+    }
+    else {
+        # Supabase rejects a secret key sent with a browser-like User-Agent, and Windows PowerShell's
+        # default one starts with "Mozilla", so name this client explicitly.
+        $null = Invoke-RestMethod -Method Post -Uri $uploadUri -Headers $uploadHeaders -Body $body `
+            -UserAgent 'burgernews-site-builder' -ContentType 'application/json; charset=utf-8' -TimeoutSec 30 -ErrorAction Stop
+    }
+}
+catch {
+    $status = ''
+    $exception = $_.Exception
+    if ($null -ne $exception.PSObject.Properties['Response'] -and $null -ne $exception.Response) {
+        try { $status = ' with HTTP status ' + [int]$exception.Response.StatusCode } catch { $status = '' }
+    }
+    throw "Supabase upload failed$status (keys hidden). The published page keeps its previous cards."
+}
+Write-Output ('Supabase updated: {0} menus' -f $menus.Count)

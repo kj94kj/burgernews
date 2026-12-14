@@ -517,3 +517,24 @@ NEW 메뉴와 대표메뉴만 조회하며, 기존 설명이 있고 이름·이�
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\tests\telegram-subscribers.tests.ps1"
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\tests\build-site.tests.ps1"
 ```
+## Supabase 연동 (선택)
+
+신메뉴가 바뀔 때마다 커밋하지 않아도 사이트가 바뀌게 하는 설정이다. `build-site.ps1`이 페이지 파일을 만든 뒤
+현재 카드 전체를 Supabase의 `site_snapshot` 표 한 행(`id = 'current'`)에 덮어쓴다. 배포된 페이지는 열릴 때
+이 행을 읽어 카드를 바꿔 끼운다. 읽지 못하면 파일에 들어 있는 카드를 그대로 보여준다.
+`state`의 CSV와 보고서 파일은 그대로 원본이며 Supabase에는 화면용 사본만 올라간다.
+
+표는 `supabase/site_snapshot.sql`을 SQL Editor에서 한 번 실행해 만든다. 행 수준 보안을 켜고 읽기 정책만 두므로
+공개 키로는 읽기만 된다. 프로젝트 루트 `.env`에 다음 값을 넣는다.
+
+```text
+SUPABASE_URL=https://<프로젝트 ID>.supabase.co
+SUPABASE_PUBLISHABLE_KEY=<sb_publishable_ 로 시작하는 키>
+SUPABASE_SECRET_KEY=<sb_secret_ 로 시작하는 키>
+```
+
+공개 키와 주소는 `docs/index.html`에 들어가며 공개되어도 되는 값이다. 비밀 키는 업로드 요청에만 쓰고
+파일·로그·오류 메시지에 남기지 않는다. 공개 키 자리에 비밀 키가 들어 있으면 페이지를 만들지 않고 멈춘다.
+이전 방식 키(`SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`)도 읽는다. 세 값 중 주소나 공개 키가 없으면
+연동 없이 기존처럼 동작하고, 비밀 키만 없으면 업로드를 건너뛰고 경고를 남긴다. 업로드가 실패하면 매일 실행의
+실패 항목으로 기록되고 사이트는 이전 카드를 유지한다. 설정 후 `docs/index.html`을 한 번 푸시해야 한다.
