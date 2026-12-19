@@ -43,6 +43,19 @@ function ConvertTo-PositiveNumber {
     return $number
 }
 
+function Get-Utf8ResponseText {
+    param([Parameter(Mandatory = $true)][object]$Response)
+    # Windows PowerShell 5.1 decodes a response without a charset header as ISO-8859-1,
+    # which breaks Korean menu names. The nutrition page is UTF-8, so decode its bytes directly.
+    $streamProperty = $Response.PSObject.Properties['RawContentStream']
+    if ($null -ne $streamProperty -and $streamProperty.Value -is [IO.MemoryStream]) {
+        $text = [Text.Encoding]::UTF8.GetString($streamProperty.Value.ToArray())
+        if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
+        return $text
+    }
+    return [string]$Response.Content
+}
+
 function Get-NutritionWeights {
     param([string]$Html, [ValidateSet('McDonalds', 'Lotteria')][string]$Brand)
     $weights = @{}
@@ -167,7 +180,7 @@ function Get-ComparisonDetails {
                     $response = Invoke-WebRequest -Uri $script:McDonaldsNutritionUrl -UseBasicParsing `
                         -Headers @{ Accept='application/json'; Referer='https://www.mcdonalds.co.kr/kor/menu/information/nutrition' } `
                         -TimeoutSec 8 -ErrorAction Stop
-                    $weights = Get-McDonaldsWeights -Json $response.Content
+                    $weights = Get-McDonaldsWeights -Json (Get-Utf8ResponseText $response)
                     if ($weights.Count -eq 0) { throw 'No valid burger weights in McDonalds nutrition response.' }
                 } catch {
                     Write-Warning "Official nutrition data unavailable for $brand`: $($_.Exception.Message)"
@@ -198,7 +211,7 @@ function Get-ComparisonDetails {
         } elseif ($needsWeightLookup -and -not $SkipExternalNutrition -and $script:NutritionUrls.ContainsKey($brand)) {
             try {
                 $response = Invoke-WebRequest -Uri $script:NutritionUrls[$brand] -UseBasicParsing -TimeoutSec 8 -ErrorAction Stop
-                $weights = Get-NutritionWeights -Html $response.Content -Brand $brand
+                $weights = Get-NutritionWeights -Html (Get-Utf8ResponseText $response) -Brand $brand
             } catch {
                 Write-Warning "Official nutrition data unavailable for $brand`: $($_.Exception.Message)"
             }
