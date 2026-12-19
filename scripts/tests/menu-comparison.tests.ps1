@@ -236,12 +236,14 @@ try {
     $result = Invoke-PriceComparisonAlert -BurgerKingCsv $bkCsvPath -StateDirectory $weightStatePath `
         -Now ([datetime]'2026-12-06') -SkipTelegram -SkipExternalNutrition `
         -BlogItemsByMenu $blogItems
-    Assert-Contains $result.Message '+1,100원, +22.0%'
-    Assert-Equal $false ($result.Message.Contains('100g당'))
+    # Price alone does not send a follow-up; it waits for the weight and goes out as one message.
+    Assert-Equal $false $result.Sent
+    Assert-Equal 'WaitingForMissingData' $result.Status
     $result = Invoke-PriceComparisonAlert -BurgerKingCsv $bkCsvPath -StateDirectory $weightStatePath `
         -Now ([datetime]'2026-12-07') -SkipTelegram -SkipExternalNutrition `
         -NutritionJsonByBrand @{BurgerKing=$burgerKingNutrition} `
         -BlogItemsByMenu @{'와퍼'=@();'신제품 와퍼'=@()}
+    Assert-Contains $result.Message '+1,100원, +22.0%'
     Assert-Contains $result.Message '+34g, +11.9%'
     Assert-Contains $result.Message '100g당 1,906원'
     Assert-Equal '' ((Get-Content (Join-Path $weightStatePath 'naver-price-attempts.csv') -Raw).Trim())

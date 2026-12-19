@@ -1567,7 +1567,10 @@ function Invoke-PriceComparisonAlert {
                     ($row.WeightShown -ne 'Y' -or
                         ($line.Contains(' 대비 ') -and $row.WeightCompared -ne 'Y')))
             })
-            $newDetails[$key].Count -gt 0
+            # One follow-up message per menu: wait until price and weight are both known,
+            # which is exactly when the per-100g line can be calculated.
+            $ready = @($details[$key] | Where-Object { ([string]$_).StartsWith('100g당') }).Count -gt 0
+            $ready -and $newDetails[$key].Count -gt 0
         })
         if ($updates.Count -eq 0) {
             $remaining = @($rows | Where-Object {
