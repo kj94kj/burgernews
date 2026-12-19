@@ -1,0 +1,133 @@
+# GitHub Actions 서버(해외 IP)에서 수집 주소에 요청이 되는지만 확인하는 시험용 워크플로.
+# 실제 수집 코드는 실행하지 않는다. Actions 탭에서 수동으로 실행한다.
+name: 수집 주소 접속 시험
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
+      NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
+    steps:
+      - name: 실행 서버 위치 확인
+        run: |
+          echo "실행 서버 공인 IP 정보:"
+          curl -sS --max-time 15 https://ipinfo.io/json | grep -E '"(country|region|org)"' || echo "(위치 조회 실패, 시험에는 영향 없음)"
+
+      - name: 주소별 요청 시험
+        shell: bash
+        run: |
+          set -u
+          BLOCK_WORDS='access denied|request blocked|forbidden|captcha|unusual traffic|are you a robot|errors\.edgesuite\.net|incapsula|attention required|접근이 차단|접근이 거부|비정상적인 접근|해외.{0,10}차단'
+          BK_ENVELOPE='{"header":{"result":true,"error_code":"","error_text":"","info_text":"","message_version":"","login_session_id":"","trcode":"%s"},"body":%s}'
+
+          {
+            echo "## 수집 주소 접속 시험 결과"
+            echo
+            echo "| 대상 | 판정 | HTTP | 응답 크기 | 소요 | 비고 |"
+            echo "|---|---|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # probe <이름> <정상 응답에 들어 있어야 할 표식> <본문 앞부분 출력 여부 yes|no> <curl 인자...>
+          probe() {
+            local name="$1" marker="$2" show="$3"; shift 3
+            local body meta rc code size secs verdict note=""
+            body="$(mktemp)"
+            meta="$(curl -sS -L --compressed --connect-timeout 10 --max-time 40 \
+              -o "$body" -w '%{http_code} %{size_download} %{time_total}' "$@" 2>"$body.err")"
+            rc=$?
+            read -r code size secs <<< "${meta:-000 0 0}"
+
+            if [ "$rc" -ne 0 ]; then
+              verdict="❌ 연결 실패"
+              note="curl 오류 $rc: $(head -c 150 "$body.err" | tr '\n|' '  ')"
+            elif [[ "$code" =~ ^2 ]] && grep -q -- "$marker" "$body"; then
+              verdict="✅ 정상"
+              note="기대한 내용($marker) 확인"
+            elif grep -qiE "$BLOCK_WORDS" "$body" || [[ "$code" =~ ^(403|406|429|503)$ ]]; then
+              verdict="⛔ 차단 의심"
+              note="차단 페이지로 보이는 응답"
+            elif [[ "$code" =~ ^2 ]]; then
+              verdict="⚠️ 확인 필요"
+              note="200이지만 기대한 내용($marker) 없음"
+            else
+              verdict="❌ 실패"
+              note="HTTP $code"
+            fi
+
+            echo "::group::$name → $verdict (HTTP $code, ${size}바이트, ${secs}초)"
+            echo "비고: $note"
+            if [ "$show" = "yes" ] || [[ ! "$verdict" =~ 정상 ]]; then
+              echo "--- 응답 본문 앞 400바이트 ---"
+              head -c 400 "$body" | tr '\r\n' '  '
+              echo
+            fi
+            echo "::endgroup::"
+            echo "| $name | $verdict | $code | ${size}바이트 | ${secs}초 | $note |" >> "$GITHUB_STEP_SUMMARY"
+            rm -f "$body" "$body.err"
+          }
+
+          # 1. 맥도날드 메뉴 목록 (McDonaldsApiClient.java)
+          probe "맥도날드 메뉴 목록" '"resultCode"' yes \
+            -H 'Accept: application/json' \
+            -H 'User-Agent: BurgerNews-MenuCollector/1.0' \
+            'https://www.mcdonalds.co.kr/api/v1/kor/product/product/list?page=1&view_rows=10&mainCategory=1&subCategory=16&searchWord='
+
+          # 2. 맥도날드 영양 정보 (MenuComparison.psm1)
+          probe "맥도날드 영양 정보" 'nutritionFacts' yes \
+            -H 'Accept: application/json' \
+            -H 'Referer: https://www.mcdonalds.co.kr/kor/menu/information/nutrition' \
+            'https://www.mcdonalds.co.kr/api/v1/kor/product/nutrition'
+
+          # 3. 버거킹 메뉴 목록 (BurgerKingApiClient.java)
+          probe "버거킹 메뉴 목록" '"menuNm"' yes \
+            -H 'Accept: application/json' \
+            -H 'Accept-Language: ko-KR' \
+            -H 'Referer: https://www.burgerking.co.kr/menu/main' \
+            -H 'User-Agent: burgerking-menu-collector/1.0' \
+            --data-urlencode "message=$(printf "$BK_ENVELOPE" BKR0632 '{"menuKeywordList":[]}')" \
+            'https://www.burgerking.co.kr/burgerking/BKR0632.json'
+
+          # 4. 버거킹 영양 정보 (MenuComparison.psm1)
+          probe "버거킹 영양 정보" 'allNutrientList' yes \
+            -H 'Accept: application/json' \
+            -H 'Referer: https://www.burgerking.co.kr/menu/main' \
+            --data-urlencode "message=$(printf "$BK_ENVELOPE" BKR0347 '{}')" \
+            'https://www.burgerking.co.kr/burgerking/BKR0347.json'
+
+          # 5. 롯데리아 메뉴 페이지 (LotteriaHtmlClient.java)
+          probe "롯데리아 메뉴 페이지" 'mn-card-name' yes \
+            -H 'Accept: text/html' \
+            -H 'Accept-Language: ko-KR' \
+            -H 'User-Agent: lotteria-menu-collector/1.0' \
+            'https://www.lotteeatz.com/brand/ria'
+
+          # 6. 롯데리아 영양 정보 (MenuComparison.psm1)
+          probe "롯데리아 영양 정보" '버거메뉴' yes \
+            'https://www.lotteeatz.com/upload/etc/ria/items.html'
+
+          # 7. 네이버 블로그 검색 API (NaverBlogPrice.psm1)
+          #    키 값과 검색 결과 본문은 출력하지 않는다.
+          if [ -z "${NAVER_CLIENT_ID:-}" ] || [ -z "${NAVER_CLIENT_SECRET:-}" ]; then
+            echo "네이버 키(Secrets)가 없어 키 없이 연결만 확인합니다. 401이면 서버까지는 닿은 것입니다."
+            probe "네이버 검색 API (키 없음, 401이면 연결은 됨)" '"items"' no \
+              -G --data-urlencode 'query=빅맥 단품 가격' \
+              --data-urlencode 'display=1' --data-urlencode 'start=1' --data-urlencode 'sort=sim' \
+              'https://naverapihub.apigw.ntruss.com/search/v1/blog'
+          else
+            probe "네이버 검색 API" '"items"' no \
+              -H "X-NCP-APIGW-API-KEY-ID: $NAVER_CLIENT_ID" \
+              -H "X-NCP-APIGW-API-KEY: $NAVER_CLIENT_SECRET" \
+              -G --data-urlencode 'query=빅맥 단품 가격' \
+              --data-urlencode 'display=1' --data-urlencode 'start=1' --data-urlencode 'sort=sim' \
+              'https://naverapihub.apigw.ntruss.com/search/v1/blog'
+          fi
+
+          echo
+          echo "요약 표는 이 실행의 Summary 화면에서 볼 수 있습니다."
