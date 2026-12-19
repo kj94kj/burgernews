@@ -114,6 +114,21 @@ try {
     Assert-Contains ([string]$sent[0].payload.contentHtml) '샘플 &lt;버거&gt;'
     Assert-Contains ([string]$sent[0].payload.contentHtml) '9,100원'
     Assert-Contains ([string]$sent[0].payload.updatedHtml) '마지막 보고서 작성 2026-12-01'
+    Assert-NotContains ([string]$sent[0].payload.updatedHtml) '마지막 수집'
+
+    # The collection time goes out with the snapshot and is kept for later builds that do not pass it.
+    # The page file does not carry it, so the file stays the same from day to day.
+    $null = & $builder @online -CollectedAt ([datetime]'2026-12-20T07:00:02')
+    $sent = @([Text.Encoding]::UTF8.GetString($captured.Body) | ConvertFrom-Json)
+    Assert-Contains ([string]$sent[0].payload.updatedHtml) '<p>마지막 수집: 12/20 07:00</p><p>마지막 보고서 작성 2026-12-01'
+    if ($html -ne [IO.File]::ReadAllText((Join-Path $site 'index.html'), $utf8)) { throw 'Collection time changed the page file.' }
+    $null = & $builder @online
+    $sent = @([Text.Encoding]::UTF8.GetString($captured.Body) | ConvertFrom-Json)
+    Assert-Contains ([string]$sent[0].payload.updatedHtml) '마지막 수집: 12/20 07:00'
+    # Without Supabase the page file is the only place to show it.
+    $null = & $builder @arguments -TelegramBotUsername 'sample_news_bot'
+    Assert-Contains ([IO.File]::ReadAllText((Join-Path $site 'index.html'), $utf8)) '<p>마지막 수집: 12/20 07:00</p>'
+    Remove-Item -LiteralPath (Join-Path $state 'site-status.json') -Force
 
     # A failed upload is reported without the key, and the page file is still written.
     $online.SupabaseInvoker = { throw 'refused sb_secret_sample' }

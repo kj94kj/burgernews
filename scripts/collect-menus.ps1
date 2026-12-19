@@ -45,7 +45,42 @@ $logPath = Join-Path $LogDirectory ("collect-{0}-{1}.log" -f $day, $runId)
 $failures = [System.Collections.Generic.List[string]]::new()
 $successfulMenuOutputs = @{}
 $exitCode = 0
+# Failed steps and warnings, reported to the owner's Telegram chat once the run is over.
+$runIssues = [System.Collections.Generic.List[object]]::new()
 Import-Module (Join-Path $PSScriptRoot 'NewMenuAlert.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'RunHealth.psm1') -Force
+
+function Add-RunFailure {
+    param(
+        [Parameter(Mandatory = $true)][string]$Step,
+        [Parameter(Mandatory = $true)][string]$Message,
+        [string]$Detail
+    )
+
+    $failures.Add($Message)
+    $runIssues.Add((New-RunIssue -Kind Failure -Step $Step -Detail $Detail))
+    Write-RunLog -Level ERROR -Message $Message
+}
+
+function Get-CollectorExitMessage {
+    param([string]$Name, [int]$ExitCode, [AllowNull()][AllowEmptyCollection()][object[]]$ConsoleLines)
+
+    $detail = Get-CollectorFailureDetail -ConsoleLines $ConsoleLines
+    if ($detail) { return "$Name collector exited with code ${ExitCode}: $detail" }
+    return "$Name collector exited with code $ExitCode."
+}
+
+function Add-MenuCountWarning {
+    # A collector can succeed and still return far fewer menus, for example after a site change.
+    param([string]$Brand, [string]$Path, [string]$PreviousPath)
+
+    $check = Test-MenuCountDrop -StateDirectory $AlertStateDirectory -Brand $Brand -Path $Path `
+        -PreviousPath $PreviousPath -Now $runTime
+    if ($check.Dropped) {
+        $runIssues.Add((New-RunIssue -Kind Warning -Step ($Brand + 'Count') -Detail $check.Message))
+        Write-RunLog -Level WARN -Message ("{0} menu count dropped from {1} to {2}." -f $Brand, $check.Baseline, $check.Current)
+    }
+}
 
 function Write-RunLog {
     param(
@@ -146,19 +181,19 @@ try {
             Write-CollectorOutput -Lines $mcdonaldsConsole
 
             if ($mcdonaldsExitCode -ne 0) {
-                throw "McDonalds collector exited with code $mcdonaldsExitCode."
+                throw (Get-CollectorExitMessage -Name McDonalds -ExitCode $mcdonaldsExitCode -ConsoleLines $mcdonaldsConsole)
             }
 
             Test-CollectorOutput -Path $mcdonaldsOutput
+            Add-MenuCountWarning -Brand McDonalds -Path $mcdonaldsOutput -PreviousPath (Join-Path $latestDirectory 'mcdonalds-menu.csv')
             Merge-MenuContentCsv -Path $mcdonaldsOutput -PreviousPath (Join-Path $latestDirectory 'mcdonalds-menu.csv') -Brand McDonalds -RecentDays $NewMenuRecentDays
             Publish-LatestOutput -Source $mcdonaldsOutput -FileName 'mcdonalds-menu.csv'
             $successfulMenuOutputs.McDonalds = $mcdonaldsOutput
             Write-RunLog "McDonalds collection completed: $mcdonaldsOutput"
         }
         catch {
-            $message = "McDonalds collection failed: $($_.Exception.Message)"
-            $failures.Add($message)
-            Write-RunLog -Level ERROR -Message $message
+            Add-RunFailure -Step McDonalds -Detail $_.Exception.Message `
+                -Message "McDonalds collection failed: $($_.Exception.Message)"
         }
     }
 
@@ -185,10 +220,11 @@ try {
             Write-CollectorOutput -Lines $burgerKingConsole
 
             if ($burgerKingExitCode -ne 0) {
-                throw "BurgerKing collector exited with code $burgerKingExitCode."
+                throw (Get-CollectorExitMessage -Name BurgerKing -ExitCode $burgerKingExitCode -ConsoleLines $burgerKingConsole)
             }
 
             Test-CollectorOutput -Path $burgerKingOutput
+            Add-MenuCountWarning -Brand BurgerKing -Path $burgerKingOutput -PreviousPath (Join-Path $latestDirectory 'burgerking-menu.csv')
             Merge-MenuContentCsv -Path $burgerKingOutput -PreviousPath (Join-Path $latestDirectory 'burgerking-menu.csv') -Brand BurgerKing -RecentDays $NewMenuRecentDays
             Publish-LatestOutput -Source $burgerKingOutput -FileName 'burgerking-menu.csv'
             $burgerKingRawOutput = Join-Path $runOutputDirectory 'burgerking-menu-raw.csv'
@@ -199,9 +235,8 @@ try {
             Write-RunLog "BurgerKing collection completed: $burgerKingOutput"
         }
         catch {
-            $message = "BurgerKing collection failed: $($_.Exception.Message)"
-            $failures.Add($message)
-            Write-RunLog -Level ERROR -Message $message
+            Add-RunFailure -Step BurgerKing -Detail $_.Exception.Message `
+                -Message "BurgerKing collection failed: $($_.Exception.Message)"
         }
     }
 
@@ -228,19 +263,19 @@ try {
             Write-CollectorOutput -Lines $lotteriaConsole
 
             if ($lotteriaExitCode -ne 0) {
-                throw "Lotteria collector exited with code $lotteriaExitCode."
+                throw (Get-CollectorExitMessage -Name Lotteria -ExitCode $lotteriaExitCode -ConsoleLines $lotteriaConsole)
             }
 
             Test-CollectorOutput -Path $lotteriaOutput
+            Add-MenuCountWarning -Brand Lotteria -Path $lotteriaOutput -PreviousPath (Join-Path $latestDirectory 'lotteria-menu.csv')
             Merge-MenuContentCsv -Path $lotteriaOutput -PreviousPath (Join-Path $latestDirectory 'lotteria-menu.csv') -Brand Lotteria
             Publish-LatestOutput -Source $lotteriaOutput -FileName 'lotteria-menu.csv'
             $successfulMenuOutputs.Lotteria = $lotteriaOutput
             Write-RunLog "Lotteria collection completed: $lotteriaOutput"
         }
         catch {
-            $message = "Lotteria collection failed: $($_.Exception.Message)"
-            $failures.Add($message)
-            Write-RunLog -Level ERROR -Message $message
+            Add-RunFailure -Step Lotteria -Detail $_.Exception.Message `
+                -Message "Lotteria collection failed: $($_.Exception.Message)"
         }
     }
 
@@ -253,9 +288,8 @@ try {
             Write-CollectorOutput -Lines $subscriberOutput
         }
         catch {
-            $message = "Telegram subscription check failed: $($_.Exception.Message)"
-            $failures.Add($message)
-            Write-RunLog -Level ERROR -Message $message
+            Add-RunFailure -Step Subscription -Detail $_.Exception.Message `
+                -Message "Telegram subscription check failed: $($_.Exception.Message)"
         }
     }
 
@@ -288,9 +322,8 @@ try {
                 -FileName 'ending-soon-menus.csv'
         }
         catch {
-            $message = "Menu alert failed: $($_.Exception.Message)"
-            $failures.Add($message)
-            Write-RunLog -Level ERROR -Message $message
+            Add-RunFailure -Step MenuAlert -Detail $_.Exception.Message `
+                -Message "Menu alert failed: $($_.Exception.Message)"
             if (Test-Path -LiteralPath $endingSoonOutput -PathType Leaf) {
                 try {
                     Publish-LatestOutput `
@@ -321,9 +354,8 @@ try {
                 Write-RunLog ("Comparison collection status: {0}" -f $comparisonResult.Status)
             }
             catch {
-                $message = "Comparison collection failed: $($_.Exception.Message)"
-                $failures.Add($message)
-                Write-RunLog -Level ERROR -Message $message
+                Add-RunFailure -Step Comparison -Detail $_.Exception.Message `
+                    -Message "Comparison collection failed: $($_.Exception.Message)"
             }
             $priceArguments = @{ StateDirectory = $AlertStateDirectory }
             if ($successfulMenuOutputs.ContainsKey('McDonalds')) {
@@ -340,9 +372,8 @@ try {
             Write-CollectorOutput -Lines $priceOutput
         }
         catch {
-            $message = "Price comparison alert failed: $($_.Exception.Message)"
-            $failures.Add($message)
-            Write-RunLog -Level ERROR -Message $message
+            Add-RunFailure -Step PriceAlert -Detail $_.Exception.Message `
+                -Message "Price comparison alert failed: $($_.Exception.Message)"
         }
     }
 
@@ -369,9 +400,8 @@ try {
             }
         }
         catch {
-            $message = "Menu content save failed: $($_.Exception.Message)"
-            $failures.Add($message)
-            Write-RunLog -Level ERROR -Message $message
+            Add-RunFailure -Step Content -Detail $_.Exception.Message `
+                -Message "Menu content save failed: $($_.Exception.Message)"
         }
     }
 
@@ -383,9 +413,8 @@ try {
             Write-CollectorOutput -Lines $reportOutput
         }
         catch {
-            $message = "Menu report generation failed: $($_.Exception.Message)"
-            $failures.Add($message)
-            Write-RunLog -Level ERROR -Message $message
+            Add-RunFailure -Step Report -Detail $_.Exception.Message `
+                -Message "Menu report generation failed: $($_.Exception.Message)"
         }
     }
 
@@ -393,13 +422,16 @@ try {
         # The page shows whatever reports are saved, so it is rebuilt even after a partial failure.
         try {
             Write-RunLog 'Building the static site from saved reports.'
-            $siteOutput = @(& (Join-Path $PSScriptRoot 'build-site.ps1') -StateDirectory $AlertStateDirectory)
+            $siteArguments = @{ StateDirectory = $AlertStateDirectory }
+            # The page shows when menus were last collected. A run where every collector failed
+            # leaves the earlier time in place, so a stalled collection stays visible on the site.
+            if ($successfulMenuOutputs.Count -gt 0) { $siteArguments.CollectedAt = $runTime }
+            $siteOutput = @(& (Join-Path $PSScriptRoot 'build-site.ps1') @siteArguments)
             Write-CollectorOutput -Lines $siteOutput
         }
         catch {
-            $message = "Site build failed: $($_.Exception.Message)"
-            $failures.Add($message)
-            Write-RunLog -Level ERROR -Message $message
+            Add-RunFailure -Step Site -Detail $_.Exception.Message `
+                -Message "Site build failed: $($_.Exception.Message)"
         }
     }
 
@@ -421,6 +453,29 @@ catch {
     if (Test-Path -LiteralPath $logPath -PathType Leaf) {
         Add-Content -LiteralPath $logPath -Value $message -Encoding UTF8
     }
+    $runIssues.Add((New-RunIssue -Kind Failure -Step Script -Detail $_.Exception.Message))
+}
+
+# Report failed steps and menu-count warnings to the owner's chat only, each step once a day.
+# Manual runs with -DisableNewMenuAlert send nothing. A problem here never changes the exit code.
+try {
+    if ($runIssues.Count -gt 0) {
+        if ($DisableNewMenuAlert) {
+            Write-RunLog ("Run health alert skipped (alerts disabled): {0} issue(s)." -f $runIssues.Count)
+        }
+        else {
+            Import-Module (Join-Path $PSScriptRoot 'TelegramSubscribers.psm1') -Force
+            $healthSettings = Get-TelegramSettings -ProjectRoot $projectRoot
+            $healthResult = Send-RunHealthAlert -StateDirectory $AlertStateDirectory -Issues @($runIssues) `
+                -Now $runTime -BotToken $healthSettings.Token -ChatId $healthSettings.ChatId -ProjectRoot $projectRoot
+            $healthLevel = if ($healthResult.Status -in @('SendFailed', 'NotConfigured')) { 'WARN' } else { 'INFO' }
+            Write-RunLog -Level $healthLevel -Message ("Run health alert: {0}; sent {1}; already sent today {2}." -f `
+                $healthResult.Status, $healthResult.SentCount, $healthResult.SkippedCount)
+        }
+    }
+}
+catch {
+    Write-Host 'Run health alert could not be completed.'
 }
 
 exit $exitCode

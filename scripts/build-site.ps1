@@ -9,7 +9,9 @@ param(
     [string]$SupabasePublishableKey,
     [string]$SupabaseSecretKey,
     [switch]$NoSupabase,
-    [scriptblock]$SupabaseInvoker
+    [scriptblock]$SupabaseInvoker,
+    # When menus were last collected. The daily run passes it; without it the saved time is kept.
+    [Nullable[datetime]]$CollectedAt
 )
 
 # Builds one static page from the saved reports. It only reads what earlier steps stored:
@@ -260,6 +262,33 @@ $content = if ($menus.Count -gt 0) {
 
 $updatedLine = if ($latestReport -gt [datetime]::MinValue) { '<p>마지막 보고서 작성 {0}</p>' -f $latestReport.ToString('yyyy-MM-dd HH:mm') } else { '' }
 
+# "Last collected" tells a visitor whether the daily collection is still running. It is saved in
+# the state folder and sent only with the Supabase snapshot: a time written into the page file
+# would show the day of the last push, not the day of the last collection.
+$siteStatusPath = Join-Path $StateDirectory 'site-status.json'
+$collectedTime = $null
+if ($null -ne $CollectedAt) {
+    $collectedTime = [datetime]$CollectedAt
+    New-Item -ItemType Directory -Force -Path $StateDirectory | Out-Null
+    [IO.File]::WriteAllText($siteStatusPath,
+        (ConvertTo-Json -InputObject ([ordered]@{ collectedAt = $collectedTime.ToString('yyyy-MM-ddTHH:mm:ss') })), $utf8)
+}
+elseif (Test-Path -LiteralPath $siteStatusPath -PathType Leaf) {
+    try {
+        $savedStatus = Get-Content -LiteralPath $siteStatusPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $savedTime = Get-Field $savedStatus 'collectedAt'
+        # PowerShell 7 already turns the saved text into a date; Windows PowerShell leaves it as text.
+        $collectedTime = if ($savedTime -is [datetime]) { $savedTime } else {
+            [datetime]::ParseExact([string]$savedTime, 'yyyy-MM-ddTHH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
+        }
+    }
+    catch {
+        $collectedTime = $null
+        Write-Warning "Saved collection time could not be read: $siteStatusPath"
+    }
+}
+$collectedLine = if ($null -ne $collectedTime) { '<p>마지막 수집: {0}</p>' -f $collectedTime.ToString('MM\/dd HH:mm') } else { '' }
+
 # With Supabase configured, the daily run uploads the cards and the published page loads them,
 # so the site follows the current new menus without a new commit. The cards written into the
 # file stay as the fallback. The secret key is used only for the upload and never written out.
@@ -285,6 +314,8 @@ if ($supabaseReady -and $SupabasePublishableKey -match '^sb_secret_') {
 $supabaseConfig = if ($supabaseReady) {
     ConvertTo-Json -Compress -InputObject ([ordered]@{ url = $SupabaseUrl; key = [string]$SupabasePublishableKey })
 } else { 'null' }
+# Without Supabase the page file is the only place the collection time can be shown.
+$staticUpdated = if ($supabaseReady) { $updatedLine } else { $collectedLine + $updatedLine }
 $html = @"
 <!DOCTYPE html>
 <html lang="ko">
@@ -346,7 +377,7 @@ $content
 <footer>
 <p>가격과 중량은 수집한 시점의 단품 기준이며 매장과 시기에 따라 다를 수 있습니다.</p>
 <p>분석 글은 수집한 수치와 공식 설명을 바탕으로 AI가 작성했습니다. 메뉴 이미지와 설명의 출처는 각 브랜드 공식 사이트입니다.</p>
-<div id="updated">$updatedLine</div>
+<div id="updated">$staticUpdated</div>
 </footer>
 <script>
 document.addEventListener('click', function (event) {
@@ -397,7 +428,7 @@ if (-not $SupabaseSecretKey) {
 }
 $snapshot = [ordered]@{
     id = 'current'
-    payload = [ordered]@{ version = 1; menuCount = $menus.Count; contentHtml = $content; updatedHtml = $updatedLine }
+    payload = [ordered]@{ version = 1; menuCount = $menus.Count; contentHtml = $content; updatedHtml = $collectedLine + $updatedLine }
     updated_at = [DateTimeOffset]::Now.ToString('o')
 }
 $body = $utf8.GetBytes((ConvertTo-Json -Compress -Depth 5 -InputObject @($snapshot)))
